@@ -39,7 +39,7 @@ public:
 
 private:
     void read() {
-        std::array<std::byte, 8192> buffer;
+        std::array<std::byte, 8192> buffer{};
         bool any = false;
         while (true) {
             if (::recv(static_cast<int>(socket_.get()), buffer.data(), buffer.size(), 0) >= 0 ||

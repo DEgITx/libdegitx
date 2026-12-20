@@ -1,6 +1,7 @@
 #include <degitx/core/platform.hpp>
 #include <degitx/core/utf8.hpp>
 #include <degitx/sys/file.hpp>
+#include <degitx/sys/paths.hpp>
 #include <degitx/sys/platform/file_platform.hpp>
 #include <degitx/sys/random.hpp>
 
@@ -166,6 +167,49 @@ Status create_directories(std::string_view path) {
         error = Error::from_win32(static_cast<std::uint32_t>(code.value()));
     }
     return std::move(error).with_context("creating directory '{}'", path);
+}
+
+Result<FileTree> list_files(std::string_view directory) {
+    // A directory still to be listed. A stack of them rather than recursion: the depth is whatever
+    // is on the disk.
+    struct Pending {
+        std::string relative_path;
+        std::string path;
+    };
+    FileTree tree;
+    std::vector<Pending> pending;
+    pending.push_back({.relative_path = {}, .path = std::string(directory)});
+    while (!pending.empty()) {
+        const Pending current = std::move(pending.back());
+        pending.pop_back();
+        DEGITX_TRY_ASSIGN(const std::vector<DirectoryEntry> entries, list_directory(current.path));
+        const std::size_t first_subdirectory = pending.size();
+        for (const DirectoryEntry& entry : entries) {
+            std::string path = join_path(current.path, entry.name);
+            if (entry.type == FileType::directory) {
+                pending.push_back({.relative_path = join_path(current.relative_path, entry.name),
+                                   .path = std::move(path)});
+                continue;
+            }
+            // The size is asked of the file itself: Windows has one in the directory too, which
+            // is out of date while the file is being written.
+            const Result<FileInfo> info = file_info(path);
+            if (!info && (entry.type != FileType::symlink || info.error() != Errc::not_found)) {
+                return info.error();
+            }
+            if (!info || info->type != FileType::file) {
+                tree.skipped.push_back(std::move(path));
+                continue;
+            }
+            tree.files.push_back({.relative_path = join_path(current.relative_path, entry.name),
+                                  .path = std::move(path),
+                                  .size = info->size});
+        }
+        // Taken from the back: the first by name goes last.
+        std::reverse(pending.begin() + static_cast<std::ptrdiff_t>(first_subdirectory),
+                     pending.end());
+    }
+    return tree;
 }
 
 } // namespace degitx::sys

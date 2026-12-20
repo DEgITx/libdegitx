@@ -13,6 +13,7 @@
 #include <degitx/core/result.hpp>
 #include <degitx/net/address.hpp>
 #include <degitx/net/io.hpp>
+#include <degitx/net/tcp.hpp>
 #include <degitx/net/udp.hpp>
 #include <degitx/net/udp_batch.hpp>
 
@@ -57,6 +58,7 @@ void close_socket(SocketHandle socket) noexcept;
 [[nodiscard]] Status set_option(SocketHandle socket, SocketOption option, int value);
 [[nodiscard]] Result<int> get_option(SocketHandle socket, SocketOption option);
 
+// A port that cannot be had is Errc::address_in_use, whatever the OS calls it.
 [[nodiscard]] Status bind_socket(SocketHandle socket, const Address& address);
 [[nodiscard]] Status listen_socket(SocketHandle socket, int backlog);
 // Starts connecting. The socket is writable when the attempt ends (at once if it already has);
@@ -75,6 +77,7 @@ void close_socket(SocketHandle socket) noexcept;
 
 [[nodiscard]] Result<Address> local_address(SocketHandle socket);
 [[nodiscard]] Result<Address> peer_address(SocketHandle socket);
+[[nodiscard]] Result<TcpInfo> tcp_info(SocketHandle socket);
 
 // ---- UDP ----
 

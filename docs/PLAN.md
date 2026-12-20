@@ -436,7 +436,8 @@ libdegitx adds for it. Split into steps that can land independently:
 - **13i files, paths, gateways** (done 2026-12-18) — what librats' `util/fs`, `util/os` and
   `util/network_utils` had beyond `sys` and `net`: positioned I/O and `resize` on `File`,
   `file_info`, `list_directory`, `copy_file`, owner-only files, `join_path` / `parent_path` /
-  `file_name`, `host_name`; `IpAddress::is_public`, `default_gateways`.
+  `file_name`, `host_name`; `IpAddress::is_public`, `default_gateways`. Added 2026-12-20: the walk
+  over a whole tree (`list_files`) and `TcpSocket::info` (`TCP_INFO`).
 - **13g crypto** (done 2026-12-17, ADR 0021) — X25519, ChaCha20, Poly1305, ChaCha20-Poly1305
   (in place too), BLAKE2s and BLAKE2b (keyed). Test vectors RFC 7748 / 8439 / 7693 plus
   Wycheproof, constant-time code, benchmarks against librats' current implementations (ported

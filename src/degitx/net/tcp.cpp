@@ -266,6 +266,11 @@ Result<Address> TcpSocket::local_address() const {
     return detail::local_address(socket_.get());
 }
 
+Result<TcpInfo> TcpSocket::info() const {
+    DEGITX_CHECK_MSG(is_open(), "info of a closed TcpSocket");
+    return detail::tcp_info(socket_.get());
+}
+
 Result<Address> TcpSocket::peer_address() const {
     DEGITX_CHECK_MSG(is_open(), "peer_address of a closed TcpSocket");
     return detail::peer_address(socket_.get());

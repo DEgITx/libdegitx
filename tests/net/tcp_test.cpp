@@ -334,6 +334,41 @@ TEST_P(TcpTest, Options) {
     EXPECT_TRUE(status.has_value()) << status.error().message();
 }
 
+TEST_P(TcpTest, Info) {
+    const auto loop = make_loop();
+    TcpListener listener = TcpListener::listen(*loop, kLoopbackAnyPort).value();
+    const auto scenario = [](TcpListener* acceptor) -> Task<Status> {
+        DEGITX_CO_TRY_ASSIGN(TcpSocket client,
+                             co_await TcpSocket::connect(acceptor->local_address().value()));
+        DEGITX_CO_TRY_ASSIGN(TcpSocket server, co_await acceptor->accept());
+        std::array<std::byte, 10'000> buffer{};
+        DEGITX_CO_TRY(co_await client.write_all(buffer));
+        DEGITX_CO_TRY(co_await server.read_exact(buffer));
+        DEGITX_CO_TRY(co_await server.write_all("got it")); // acknowledges what came, too
+        DEGITX_CO_TRY(co_await client.read_exact(std::span(buffer).first(6)));
+
+        DEGITX_CO_TRY_ASSIGN(const TcpInfo info, client.info());
+        EXPECT_GT(info.round_trip.count(), 0);
+        EXPECT_LT(info.round_trip, 1s);
+        EXPECT_LE(info.min_round_trip, 1s);
+        EXPECT_GE(info.congestion_window, 10'000U);
+        EXPECT_EQ(info.bytes_unsent, 0U);
+        EXPECT_EQ(info.bytes_in_flight, 0U);
+        // The SYN counts as one.
+        EXPECT_GE(info.bytes_acknowledged, 10'000U);
+        EXPECT_LE(info.bytes_acknowledged, 10'001U);
+        EXPECT_GT(info.delivery_rate.value_or(1), 0U);
+        co_return Status();
+    };
+    const Status status = async::sync_wait(*loop, scenario(&listener));
+#if defined(__linux__)
+    EXPECT_TRUE(status.has_value()) << status.error().message();
+#else
+    ASSERT_FALSE(status.has_value());
+    EXPECT_EQ(status.error(), Errc::unsupported) << status.error().message();
+#endif
+}
+
 // IPv6 may be missing on CI machines and containers: those tests skip.
 Result<TcpListener> listen_v6(async::EventLoop& loop, const IpAddress& address, bool dual_stack) {
     return TcpListener::listen(loop, Address{address, 0}, {.dual_stack = dual_stack});

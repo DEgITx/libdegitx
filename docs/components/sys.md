@@ -7,7 +7,7 @@ public headers include no OS headers.
 | Header | Contents |
 |---|---|
 | `error.hpp` | `last_os_error()` |
-| `file.hpp` | `File`, `OpenMode`, `read_file`, `write_file`, `write_file_atomic`, `FileAccess`, `copy_file`, `rename_file`, `remove_file`, `create_directories`, `file_info`, `FileInfo`, `FileType`, `list_directory`, `DirectoryEntry` |
+| `file.hpp` | `File`, `OpenMode`, `read_file`, `write_file`, `write_file_atomic`, `FileAccess`, `copy_file`, `rename_file`, `remove_file`, `create_directories`, `file_info`, `FileInfo`, `FileType`, `list_directory`, `DirectoryEntry`, `list_files`, `FileTree`, `TreeFile` |
 | `mapped_file.hpp` | `MappedFile` (read-only) |
 | `dynamic_library.hpp` | `DynamicLibrary` |
 | `paths.hpp` | `join_path`, `parent_path`, `file_name`, `app_dir`, `AppDir`, `temp_dir` |
@@ -61,6 +61,13 @@ tested on every platform, not only on Windows.
   walk that enters only `FileType::directory` cannot go round in a circle. On Windows junctions are
   links; other reparse points (files kept in the cloud, deduplicated ones) are what they look like.
   Entries are ordered by name, so the result does not depend on the file system.
+- **`list_files`** is that walk: the files at any depth, in an order that depends on the names
+  alone.
+  - A link to a file counts as the file. What is left out (links to directories and to nothing,
+    devices) is in `FileTree::skipped`, for the caller to report.
+  - A part that cannot be read is an error, not a shorter list.
+  - It opens every file on Windows to ask its size, since the directory has an old one while the
+    file is being written. A large tree takes time: call it through `offload` from a loop.
 - **`copy_file`** writes a temporary file next to the destination and renames it over, like
   `write_file_atomic`.
 - **`read_file`** reads until the end instead of trusting the reported size. Files in `/proc`

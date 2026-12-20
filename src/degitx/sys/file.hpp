@@ -188,4 +188,26 @@ struct DirectoryEntry {
 // Windows have U+FFFD in place of the invalid units (and cannot be opened by that name).
 [[nodiscard]] DEGITX_API Result<std::vector<DirectoryEntry>> list_directory(std::string_view path);
 
+struct TreeFile {
+    std::string relative_path; // from the directory listed, separated by '/' on every system
+    std::string path;          // where to open it
+    std::uint64_t size = 0;
+};
+
+struct FileTree {
+    std::vector<TreeFile> files;
+    // What is there and not in `files`, as paths to open: links to directories or to nothing, and
+    // what is neither a file nor a directory.
+    std::vector<std::string> skipped;
+};
+
+// The files under `directory`, at any depth: of each directory its own first, then those of its
+// subdirectories, both ordered by the bytes of their names, so that the same tree gives the same
+// list on every system. Directories without files leave no trace.
+//
+// A link to a file counts as that file; a link to a directory is not followed, since it may lead
+// back to where it stands. Fails if any part of the tree cannot be read: an incomplete list would
+// pass for the whole.
+[[nodiscard]] DEGITX_API Result<FileTree> list_files(std::string_view directory);
+
 } // namespace degitx::sys

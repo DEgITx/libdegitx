@@ -41,7 +41,7 @@ public:
 
 private:
     void read() {
-        std::array<std::byte, 2048> message; // one at a time; the rest of a longer one is dropped
+        std::array<std::byte, 2048> message{}; // one at a time; the rest of a longer one is dropped
         bool any = false;
         while (true) {
             const ssize_t count =

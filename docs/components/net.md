@@ -12,7 +12,7 @@ Design decisions: [ADR 0008](../adr/0008-networking.md),
 | `ip_address.hpp` | `IpFamily`, `IpAddress` |
 | `address.hpp` | `Address`, `HostPort`, `split_host_port` |
 | `io.hpp` | `ConstBuffer`, `MutableBuffer`, `IoResult`, `kMaxIoBuffers` |
-| `tcp.hpp` | `TcpSocket`, `TcpListener`, `ListenOptions` |
+| `tcp.hpp` | `TcpSocket`, `TcpInfo`, `TcpListener`, `ListenOptions` |
 | `udp.hpp` | `UdpSocket`, `UdpOptions`, `Datagram`, `UdpOffload` |
 | `udp_batch.hpp` | `UdpSendBatch`, `UdpReceiveBatch`, `BatchDatagram`, `UdpSendResult` |
 | `resolve.hpp` | `resolve`, `resolve_blocking`, `ResolveOptions` |
@@ -134,6 +134,8 @@ async::Task<Status> serve(async::EventLoop& loop) {
 - **Options**: `set_no_delay`, `set_keep_alive`, `set_receive_buffer_size`,
   `set_send_buffer_size`, `set_unsent_limit` (`TCP_NOTSENT_LOWAT`: the kernel takes more data only
   while it holds little that is unsent; not on Windows).
+  - `TcpSocket::info` reads what the kernel measures (`TCP_INFO`: round trip, delivery rate, bytes
+    in flight); Linux and Android only.
   - `ListenOptions`: `backlog` and `dual_stack`. `UdpOptions`: `dual_stack`, `broadcast`,
     `share_port`, `packet_info` and `offload`.
   - IPv6 sockets are IPv6-only unless `dual_stack` is set. An IPv4 peer of a dual-stack socket has

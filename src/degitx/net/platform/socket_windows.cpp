@@ -173,7 +173,13 @@ Result<int> get_option(SocketHandle socket, SocketOption option) {
 Status bind_socket(SocketHandle socket, const Address& address) {
     const SockAddr raw = to_sockaddr(address);
     if (::bind(native(socket), raw.get(), raw.length) != 0) {
-        return os_error("bind");
+        const int error = ::WSAGetLastError();
+        if (error == WSAEACCES) {
+            // Not a matter of rights, as on POSIX: the port is held exclusively, or lies in a
+            // range the system reserved (Hyper-V, WSL). Another port may do.
+            return Error{Errc::address_in_use, ErrorDomain::win32, error}.with_context("bind");
+        }
+        return socket_error(error, "bind");
     }
     return {};
 }
@@ -317,6 +323,10 @@ Result<Address> peer_address(SocketHandle socket) {
         return *address;
     }
     return Error(Errc::unsupported, "getpeername: not an IP socket");
+}
+
+Result<TcpInfo> tcp_info(SocketHandle /*socket*/) {
+    return Error{Errc::unsupported};
 }
 
 } // namespace degitx::net::detail

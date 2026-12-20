@@ -13,7 +13,10 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <climits>
+#include <cstddef>
+#include <cstdint>
 
 namespace degitx::net::detail {
 namespace {
@@ -358,5 +361,74 @@ Result<Address> peer_address(SocketHandle socket) {
     }
     return Error(Errc::unsupported, "getpeername: not an IP socket");
 }
+
+#if defined(__linux__)
+
+namespace {
+
+// struct tcp_info of the kernel, up to what Linux 4.19 has. Spelled out, as the one of
+// <netinet/tcp.h> trails the kernel by years. The layout is the kernel's ABI: fields are only
+// added at the end, and the kernel says how many bytes it filled in.
+struct KernelTcpInfo {
+    std::uint8_t state, ca_state, retransmits, probes, backoff, options;
+    std::uint8_t snd_wscale : 4, rcv_wscale : 4;
+    std::uint8_t delivery_rate_app_limited : 1, fastopen_client_fail : 2;
+    std::uint32_t rto, ato, snd_mss, rcv_mss;
+    std::uint32_t unacked, sacked, lost, retrans, fackets;
+    std::uint32_t last_data_sent, last_ack_sent, last_data_recv, last_ack_recv;
+    std::uint32_t pmtu, rcv_ssthresh, rtt, rttvar, snd_ssthresh, snd_cwnd, advmss, reordering;
+    std::uint32_t rcv_rtt, rcv_space, total_retrans;
+    std::uint64_t pacing_rate, max_pacing_rate, bytes_acked, bytes_received;
+    std::uint32_t segs_out, segs_in;
+    std::uint32_t notsent_bytes, min_rtt, data_segs_in, data_segs_out;
+    std::uint64_t delivery_rate;
+    std::uint64_t busy_time, rwnd_limited, sndbuf_limited;
+    std::uint32_t delivered, delivered_ce;
+    std::uint64_t bytes_sent, bytes_retrans;
+};
+static_assert(offsetof(KernelTcpInfo, pacing_rate) == 104);
+static_assert(offsetof(KernelTcpInfo, delivery_rate) == 160);
+static_assert(offsetof(KernelTcpInfo, bytes_retrans) == 208);
+
+} // namespace
+
+Result<TcpInfo> tcp_info(SocketHandle socket) {
+    KernelTcpInfo raw{}; // zeros where the kernel has nothing to say
+    socklen_t length = sizeof(raw);
+    if (::getsockopt(native(socket), IPPROTO_TCP, TCP_INFO, &raw, &length) != 0) {
+        return os_error("getsockopt(TCP_INFO)");
+    }
+    const auto filled = static_cast<std::size_t>(length);
+    const std::uint64_t segment = raw.snd_mss;
+    // The kernel's tcp_packets_in_flight().
+    const std::uint64_t sent = std::uint64_t{raw.unacked} + raw.retrans;
+    const std::uint64_t gone = std::uint64_t{raw.sacked} + raw.lost;
+
+    TcpInfo info;
+    info.round_trip = std::chrono::microseconds(raw.rtt);
+    // ~0: not measured yet.
+    info.min_round_trip = std::chrono::microseconds(raw.min_rtt == ~0U ? 0 : raw.min_rtt);
+    info.congestion_window = raw.snd_cwnd * segment;
+    info.bytes_in_flight = (sent - std::min(sent, gone)) * segment;
+    info.bytes_unsent = raw.notsent_bytes;
+    info.bytes_acknowledged = raw.bytes_acked;
+    info.bytes_retransmitted = raw.bytes_retrans;
+    if (filled >= offsetof(KernelTcpInfo, max_pacing_rate) && raw.pacing_rate != ~0ULL) {
+        info.pacing_rate = raw.pacing_rate;
+    }
+    if (filled >= offsetof(KernelTcpInfo, busy_time)) {
+        info.delivery_rate = raw.delivery_rate;
+        info.app_limited = raw.delivery_rate_app_limited != 0;
+    }
+    return info;
+}
+
+#else
+
+Result<TcpInfo> tcp_info(SocketHandle /*socket*/) {
+    return Error{Errc::unsupported};
+}
+
+#endif
 
 } // namespace degitx::net::detail

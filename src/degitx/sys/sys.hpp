@@ -3,7 +3,8 @@
 // degitx::sys: the operating system, portably. See the individual headers:
 //   error.hpp            last_os_error()
 //   file.hpp             File, read_file, write_file, write_file_atomic, copy_file, rename_file,
-//                        remove_file, create_directories, file_info, list_directory
+//                        remove_file, create_directories, file_info, list_directory,
+//                        list_files
 //   mapped_file.hpp      MappedFile (read-only)
 //   dynamic_library.hpp  DynamicLibrary
 //   paths.hpp            join_path, parent_path, file_name, app_dir, temp_dir

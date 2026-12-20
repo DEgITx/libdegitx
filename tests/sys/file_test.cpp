@@ -1,6 +1,7 @@
 #include <degitx/core/platform.hpp>
 #include <degitx/sys/file.hpp>
 #include <degitx/sys/mapped_file.hpp>
+#include <degitx/sys/paths.hpp>
 
 #include <gtest/gtest.h>
 #include <support/temp_dir.hpp>
@@ -322,6 +323,90 @@ TEST(ListDirectoryTest, TellsLinksApart) {
     EXPECT_EQ(file_info(dir.file("loop"))->type, FileType::directory);
     EXPECT_EQ(file_info(dir.file("dangling")).error().code(), Errc::not_found);
 }
+
+// What list_files found, as "relative path:size". Each file is opened by its path.
+std::vector<std::string> listed(const FileTree& tree) {
+    std::vector<std::string> out;
+    for (const TreeFile& file : tree.files) {
+        const Result<std::string> content = read_file(file.path);
+        EXPECT_TRUE(content) << content.error().message();
+        EXPECT_EQ(content.value_or("").size(), file.size) << file.path;
+        out.push_back(file.relative_path + ":" + std::to_string(file.size));
+    }
+    return out;
+}
+
+TEST(ListFilesTest, ListsTheWholeTreeInOrder) {
+    const TempDir dir;
+    const std::string root = dir.path().string();
+    EXPECT_TRUE(list_files(root)->files.empty());
+    for (const std::string_view name : {"b/a", "b/c/deep", "a", "empty/nested"}) {
+        ASSERT_TRUE(create_directories(dir.file(name)));
+    }
+    const std::string cyrillic = "\xD1\x82\xD0\xB5\xD1\x81\xD1\x82";
+    ASSERT_TRUE(create_directories(dir.file(cyrillic)));
+    ASSERT_TRUE(write_file(dir.file("b/2.txt"), "12"));
+    ASSERT_TRUE(write_file(dir.file("b/a/in.txt"), "123"));
+    ASSERT_TRUE(write_file(dir.file("b/c/deep/in.txt"), "1234"));
+    ASSERT_TRUE(write_file(dir.file("z.txt"), "1"));
+    ASSERT_TRUE(write_file(dir.file("a/1.txt"), ""));
+    ASSERT_TRUE(write_file(dir.file(join_path(cyrillic, cyrillic)), "12345"));
+
+    for (const std::string& path : {root, root + "/"}) {
+        const Result<FileTree> tree = list_files(path);
+        ASSERT_TRUE(tree) << tree.error().message();
+        EXPECT_EQ(listed(*tree), (std::vector<std::string>{"z.txt:1", "a/1.txt:0", "b/2.txt:2",
+                                                           "b/a/in.txt:3", "b/c/deep/in.txt:4",
+                                                           join_path(cyrillic, cyrillic) + ":5"}));
+        EXPECT_TRUE(tree->skipped.empty());
+    }
+}
+
+TEST(ListFilesTest, Errors) {
+    const TempDir dir;
+    ASSERT_TRUE(write_file(dir.file("file"), "x"));
+    EXPECT_FALSE(list_files(dir.file("file"))); // not a directory
+    EXPECT_EQ(list_files(dir.file("missing")).error().code(), Errc::not_found);
+    EXPECT_EQ(list_files("").error().code(), Errc::not_found);
+}
+
+TEST(ListFilesTest, DoesNotFollowLinksToDirectories) {
+    const TempDir dir;
+    ASSERT_TRUE(create_directories(dir.file("sub")));
+    ASSERT_TRUE(write_file(dir.file("sub/file"), "1234"));
+    std::error_code error;
+    std::filesystem::create_directory_symlink("..", dir.path() / "sub" / "loop", error);
+    if (!error) {
+        std::filesystem::create_symlink("file", dir.path() / "sub" / "link", error);
+    }
+    if (!error) {
+        std::filesystem::create_symlink("nowhere", dir.path() / "sub" / "dangling", error);
+    }
+    if (error) {
+        GTEST_SKIP() << "cannot create symbolic links here: " << error.message();
+    }
+    const Result<FileTree> tree = list_files(dir.path().string());
+    ASSERT_TRUE(tree) << tree.error().message();
+    EXPECT_EQ(listed(*tree), (std::vector<std::string>{"sub/file:4", "sub/link:4"}));
+    ASSERT_EQ(tree->skipped.size(), 2U);
+    EXPECT_EQ(file_name(tree->skipped[0]), "dangling");
+    EXPECT_EQ(file_name(tree->skipped[1]), "loop");
+}
+
+#if DEGITX_OS_POSIX
+// A directory that cannot be read makes the list fail rather than come out shorter.
+TEST(ListFilesTest, FailsIfAPartCannotBeRead) {
+    const TempDir dir;
+    ASSERT_TRUE(create_directories(dir.file("closed")));
+    ASSERT_TRUE(write_file(dir.file("open"), "x"));
+    std::filesystem::permissions(dir.path() / "closed", std::filesystem::perms::none);
+    if (list_directory(dir.file("closed"))) {
+        GTEST_SKIP() << "permissions do not hold this user back";
+    }
+    EXPECT_EQ(list_files(dir.path().string()).error().code(), Errc::permission_denied);
+    std::filesystem::permissions(dir.path() / "closed", std::filesystem::perms::owner_all);
+}
+#endif
 
 TEST(FileTest, AtomicWriteReplaces) {
     const TempDir dir;

@@ -42,12 +42,33 @@
 #include <degitx/net/receive_buffer.hpp>
 #include <degitx/net/send_buffer.hpp>
 
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
 
 namespace degitx::net {
+
+// What the kernel measures on a connection (TcpSocket::info). Rates are bytes per second.
+struct TcpInfo {
+    std::chrono::microseconds round_trip{0}; // smoothed; 0 before the first measurement
+    std::chrono::microseconds min_round_trip{0};
+    std::uint64_t congestion_window = 0; // bytes
+    std::uint64_t bytes_in_flight = 0;   // sent and not acknowledged, those taken for lost excluded
+    std::uint64_t bytes_unsent = 0;      // written to the socket and not sent yet
+    std::uint64_t bytes_acknowledged = 0;
+    std::uint64_t bytes_retransmitted = 0;
+    // nullopt: not paced.
+    std::optional<std::uint64_t> pacing_rate;
+    // The latest measurement of what the path delivers; 0 before the first. nullopt: this kernel
+    // measures none.
+    std::optional<std::uint64_t> delivery_rate;
+    // The sender had less to send than the path took when `delivery_rate` was measured, so the path
+    // may carry more.
+    bool app_limited = false;
+};
 
 class TcpSocket {
 public:
@@ -137,6 +158,10 @@ public:
     [[nodiscard]] DEGITX_API Result<Address> local_address() const;
     [[nodiscard]] DEGITX_API Result<Address> peer_address() const;
 
+    // What the kernel measures on the connection, by one system call (TCP_INFO). Linux and Android;
+    // Errc::unsupported elsewhere. What an older kernel does not count is 0.
+    [[nodiscard]] DEGITX_API Result<TcpInfo> info() const;
+
     // TCP_NODELAY: send small writes at once instead of coalescing them (Nagle).
     [[nodiscard]] DEGITX_API Status set_no_delay(bool enabled);
     // SO_KEEPALIVE with the OS's timing.
@@ -172,7 +197,8 @@ public:
 
     // Binds `address` (port 0: any free port, see local_address()) and listens, for use on
     // `loop`. On POSIX the address is reusable while old connections linger in TIME_WAIT; on
-    // Windows it is bound exclusively. Errc::address_in_use if taken.
+    // Windows it is bound exclusively. Errc::address_in_use if taken, or if Windows keeps the port
+    // for itself (Hyper-V and WSL reserve ranges of them).
     [[nodiscard]] DEGITX_API static Result<TcpListener>
     listen(async::EventLoop& loop, const Address& address, const ListenOptions& options = {});
 

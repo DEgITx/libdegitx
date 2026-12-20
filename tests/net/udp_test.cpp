@@ -145,7 +145,10 @@ TEST_P(UdpTest, OnlyASharedPortIsBoundTwice) {
     const UdpSocket owner = UdpSocket::bind(*loop, kLoopbackAnyPort).value();
     const Address held = owner.local_address().value();
     EXPECT_FALSE(UdpSocket::bind(*loop, held).has_value());
-    EXPECT_FALSE(UdpSocket::bind(*loop, held, {.share_port = true}).has_value());
+    // Windows calls this "access denied", as it does a port it has reserved.
+    const Result<UdpSocket> sharing = UdpSocket::bind(*loop, held, {.share_port = true});
+    ASSERT_FALSE(sharing.has_value());
+    EXPECT_EQ(sharing.error(), Errc::address_in_use) << sharing.error().message();
 
     // Port 0 is never shared, so this is a port of its own, and now free.
     Address shared;
