@@ -70,6 +70,9 @@ std::size_t drain(const Socket& socket);
 // The pending error of the socket (SO_ERROR), 0 if none.
 [[nodiscard]] int pending_error(const Socket& socket);
 
+// Sets SO_SNDBUF and SO_RCVBUF: small ones fill quickly.
+void set_buffer_sizes(const Socket& socket, int send, int receive);
+
 // Closes with a reset instead of an orderly shutdown (SO_LINGER 0).
 void close_with_reset(Socket& socket);
 

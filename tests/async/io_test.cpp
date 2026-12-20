@@ -122,6 +122,100 @@ TEST_P(IoTest, WritableAndInterestChanges) {
     EXPECT_TRUE(seen.back().readable());
 }
 
+// Writes until the socket takes nothing more; the bytes it took.
+std::size_t fill(const Socket& socket) {
+    const std::string chunk(std::size_t{64} * 1024, 'x');
+    std::size_t taken = 0;
+    for (std::ptrdiff_t sent = 0; (sent = send_some(socket, chunk)) > 0;) {
+        taken += static_cast<std::size_t>(sent);
+    }
+    return taken;
+}
+
+// A full send buffer is not writable, and the loop must not say it is: its owner would try, take
+// nothing, and come straight back, a busy loop for as long as the peer is behind, which is every
+// bulk transfer that saturates its path. A zero-byte WSASend, which completes at once whatever the
+// buffer holds, was exactly that loop on Windows. Room made by the peer reading is reported.
+//
+// Driven as an owner drives it: on every writable report, write until the socket takes no more.
+// A report is false only if that takes nothing; room that opened as data drained to the peer is
+// real room.
+TEST_P(IoTest, AFullSendBufferIsNotWritableUntilThereIsRoom) {
+    auto loop = make_loop();
+    TcpPair pair = make_tcp_pair();
+    set_buffer_sizes(pair.a, 8 * 1024, 8 * 1024);
+    set_buffer_sizes(pair.b, 8 * 1024, 8 * 1024); // b reads nothing for now
+    ASSERT_GT(fill(pair.a), 0U);
+
+    int reports = 0;
+    int false_reports = 0;
+    std::size_t written = 0;
+    Result<Watch> watch = loop->watch(pair.a.get(), Interest::read_write, [&](IoEvents events) {
+        if (events.writable()) {
+            ++reports;
+            const std::size_t taken = fill(pair.a);
+            written += taken;
+            false_reports += taken == 0 ? 1 : 0;
+        }
+    });
+    ASSERT_TRUE(watch.has_value()) << watch.error().message();
+    for (const auto end = std::chrono::steady_clock::now() + 300ms;
+         std::chrono::steady_clock::now() < end;) {
+        ASSERT_TRUE(loop->run_once(50ms).has_value());
+    }
+    EXPECT_EQ(false_reports, 0) << false_reports << " of " << reports
+                                << " writable reports came with no room to write";
+
+    // The peer reads: there is room, and the loop says so.
+    written = 0;
+    run_until(*loop, [&] {
+        drain(pair.b);
+        return written > 0;
+    });
+}
+
+// One wait of the AFD backend may look at the completion port more than once: a socket that
+// widened its interest has its request cancelled and issued again, and the wait goes back for that
+// answer. A socket whose completion that same look took and filtered to nothing has to be polled
+// again before it goes back, or it is left without a request for the rest of the wait and its data
+// is seen only when the wait times out. Here B drops write interest while its writable completion
+// is under way, and A, whose send buffer is full, takes up write interest in the same batch.
+TEST_P(IoTest, AFilteredReportLeavesNoSocketUnwatched) {
+    auto loop = make_loop();
+    TcpPair a = make_tcp_pair();
+    set_buffer_sizes(a.a, 8 * 1024, 8 * 1024);
+    set_buffer_sizes(a.b, 8 * 1024, 8 * 1024);
+    fill(a.a);
+    Result<Watch> watch_a = loop->watch(a.a.get(), Interest::read, [](IoEvents) {});
+    ASSERT_TRUE(watch_a.has_value());
+    ASSERT_TRUE(loop->run_once(0s).has_value());
+
+    TcpPair b = make_tcp_pair();
+    std::optional<std::chrono::steady_clock::time_point> b_readable;
+    Result<Watch> watch_b = loop->watch(b.a.get(), Interest::read_write, [&](IoEvents events) {
+        if (events.readable() && !b_readable) {
+            b_readable = std::chrono::steady_clock::now();
+        }
+    });
+    ASSERT_TRUE(watch_b.has_value());
+    ASSERT_TRUE(watch_b->set_interest(Interest::read).has_value());       // writable: done at once
+    ASSERT_TRUE(watch_a->set_interest(Interest::read_write).has_value()); // full: no answer
+    std::this_thread::sleep_for(5ms);
+
+    const auto start = std::chrono::steady_clock::now();
+    std::thread peer([&] {
+        std::this_thread::sleep_for(50ms);
+        send_some(b.b, "x");
+    });
+    while (!b_readable && std::chrono::steady_clock::now() - start < 3s) {
+        ASSERT_TRUE(loop->run_once(1s).has_value());
+    }
+    peer.join();
+    ASSERT_TRUE(b_readable.has_value()) << "the data on B was never reported";
+    EXPECT_LT(*b_readable - start, 500ms)
+        << "data sent at 50 ms was reported only when a wait timed out";
+}
+
 TEST_P(IoTest, PeerCloseIsReadableEndOfStream) {
     auto loop = make_loop();
     TcpPair pair = make_tcp_pair();

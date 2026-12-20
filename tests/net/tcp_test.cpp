@@ -1,5 +1,6 @@
 // TcpSocket and TcpListener over loopback, on every event loop backend.
 
+#include <degitx/async/sleep.hpp>
 #include <degitx/async/task.hpp>
 #include <degitx/async/timeout.hpp>
 #include <degitx/async/when.hpp>
@@ -315,6 +316,30 @@ TEST_P(TcpTest, AddressInUse) {
     ASSERT_FALSE(second.has_value());
     EXPECT_EQ(second.error(), Errc::address_in_use) << second.error().message();
     EXPECT_NE(second.error().message().find("listening on 127.0.0.1:"), std::string::npos);
+}
+
+// A listener comes back on its port at once, though a connection it accepted and closed first
+// still waits out TIME_WAIT there: what a program restarted on its configured port meets.
+TEST_P(TcpTest, ListensAgainOnAPortItsClosedConnectionsWaitOn) {
+    const auto loop = make_loop();
+    TcpListener listener = TcpListener::listen(*loop, kLoopbackAnyPort).value();
+    const Address address = listener.local_address().value();
+    const auto scenario = [](TcpListener* acceptor) -> Task<Status> {
+        DEGITX_CO_TRY_ASSIGN(TcpSocket client,
+                             co_await TcpSocket::connect(acceptor->local_address().value()));
+        DEGITX_CO_TRY_ASSIGN(TcpSocket server, co_await acceptor->accept());
+        server.close(); // first: the TIME_WAIT is on the listener's port
+        std::array<std::byte, 16> buffer{};
+        DEGITX_CO_TRY_ASSIGN(const std::size_t n, co_await client.read_some(buffer));
+        EXPECT_EQ(n, 0U);
+        client.close();
+        static_cast<void>(co_await async::sleep_for(100ms)); // the last FIN in
+        co_return Status();
+    };
+    ASSERT_TRUE(async::sync_wait(*loop, scenario(&listener)).has_value());
+    listener.close();
+    const Result<TcpListener> again = TcpListener::listen(*loop, address);
+    EXPECT_TRUE(again.has_value()) << again.error().message();
 }
 
 TEST_P(TcpTest, Options) {

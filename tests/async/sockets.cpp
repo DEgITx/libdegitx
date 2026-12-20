@@ -264,6 +264,13 @@ int pending_error(const Socket& socket) {
     return error;
 }
 
+void set_buffer_sizes(const Socket& socket, int send, int receive) {
+    DEGITX_CHECK(::setsockopt(native(socket.get()), SOL_SOCKET, SO_SNDBUF,
+                              reinterpret_cast<const char*>(&send), sizeof(send)) == 0);
+    DEGITX_CHECK(::setsockopt(native(socket.get()), SOL_SOCKET, SO_RCVBUF,
+                              reinterpret_cast<const char*>(&receive), sizeof(receive)) == 0);
+}
+
 void close_with_reset(Socket& socket) {
     linger option{};
     option.l_onoff = 1;
