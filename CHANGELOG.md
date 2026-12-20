@@ -12,6 +12,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
     races.
 - `sys`: `list_files`, the files of a whole directory tree, for librats, whose `util/file_tree` it
   replaces.
+- `net`: `resolve` does not look up a name whose task was cancelled before a worker got to it, so a
+  pool ends without working through lookups nobody waits for.
 - `net`: `TcpSocket::info`, the kernel's measurements of a connection (`TCP_INFO`; Linux and
   Android).
 - `net`: binding a port that Windows reserved or another socket holds exclusively fails with

@@ -56,6 +56,12 @@ public:
             lookup_->loop = loop_;
         }
         pool_->submit([lookup = lookup_] {
+            {
+                const std::lock_guard lock(lookup->mutex);
+                if (lookup->loop == nullptr) {
+                    return; // abandoned while it waited for a worker
+                }
+            }
             Result<Addresses> result = detail::os_resolve(lookup->host, lookup->options.family);
             const std::lock_guard lock(lookup->mutex);
             if (lookup->loop == nullptr) {

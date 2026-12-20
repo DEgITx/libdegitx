@@ -11,8 +11,9 @@
 // (RFC 6724 preference), without duplicates.
 //
 // Cancellation (and with_timeout) completes the task at once with Errc::cancelled; the OS call
-// cannot be interrupted, so it finishes on its worker and its result is discarded. Keep the
-// pool alive until then (its destructor runs pending work). The name is copied: the task does
+// cannot be interrupted, so it finishes on its worker and its result is discarded; a lookup that
+// no worker has begun yet is not made. Keep the pool alive until then (its destructor runs
+// pending work). The name is copied: the task does
 // not refer to the caller's text.
 //
 // Errors: Errc::not_found for an unknown name (or one without addresses of the family asked
