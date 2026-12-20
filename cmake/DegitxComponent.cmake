@@ -81,6 +81,11 @@ function(degitx_add_component name)
         add_library(${target} STATIC ${other_sources})
         add_library(degitx::${name} ALIAS ${target})
         set_target_properties(${target} PROPERTIES EXPORT_NAME ${name})
+        # A static library ends up in shared ones too: a plugin, a language binding, a library
+        # built on this one. Without PIC that fails to link (ELF: the thread-locals' relocations).
+        if(NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
+            set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        endif()
     endif()
     # The base directories are the include root in the build tree, privately and for consumers;
     # the installed package puts the file set under <prefix>/include instead.

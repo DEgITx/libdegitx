@@ -5,6 +5,11 @@ Versions are `0.x` until the API settles; consumers pin commits.
 
 ## Unreleased
 
+- Build:
+  - The static libraries are position-independent unless `CMAKE_POSITION_INDEPENDENT_CODE` says
+    otherwise, so that they link into shared ones: a plugin, a language binding.
+  - `DEGITX_SANITIZE=thread;undefined` leaves out the `vptr` check, which TSan reported as data
+    races.
 - `net`: datagrams in bulk and multicast (ADR 0024), from librats' `core/udp_io` and for its mDNS.
   - `UdpSendBatch`, `UdpReceiveBatch` with `UdpSocket::try_send` / `send` / `try_receive` /
     `receive`: `sendmmsg` and `recvmmsg` on Linux, and with `UdpOptions::offload` `UDP_SEGMENT`,

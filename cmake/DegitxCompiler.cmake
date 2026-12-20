@@ -207,6 +207,11 @@ function(_degitx_apply_sanitizers target kind)
         list(APPEND flags -fsanitize=${joined} -fno-omit-frame-pointer)
         if("undefined" IN_LIST sanitizers)
             list(APPEND flags -fno-sanitize-recover=all)
+            if("thread" IN_LIST sanitizers)
+                # The vptr check probes memory with a pipe() of its own, which TSan then reports
+                # as data races.
+                list(APPEND flags -fno-sanitize=vptr)
+            endif()
         endif()
     endif()
     if(DEGITX_BUILD_FUZZ)
