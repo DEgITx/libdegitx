@@ -5,6 +5,7 @@ degitx_add_test(net
         buffer_test.cpp
         callback_test.cpp
         connect_test.cpp
+        interface_monitor_test.cpp
         ip_address_test.cpp
         tcp_test.cpp
         udp_batch_test.cpp

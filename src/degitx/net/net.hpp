@@ -6,6 +6,7 @@
 #include <degitx/net/address.hpp>
 #include <degitx/net/any_stream.hpp>
 #include <degitx/net/connect.hpp>
+#include <degitx/net/interface_monitor.hpp>
 #include <degitx/net/interfaces.hpp>
 #include <degitx/net/io.hpp>
 #include <degitx/net/ip_address.hpp>

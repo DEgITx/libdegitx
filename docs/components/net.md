@@ -21,6 +21,7 @@ Design decisions: [ADR 0008](../adr/0008-networking.md),
 | `receive_buffer.hpp` | `ReceiveBuffer` |
 | `send_buffer.hpp` | `SendBuffer` |
 | `token_bucket.hpp` | `TokenBucket` |
+| `interface_monitor.hpp` | `InterfaceMonitor` |
 | `interfaces.hpp` | `network_interfaces`, `NetworkInterface`, `InterfaceAddress`, `default_gateways` |
 | `net.hpp` | all of the above |
 
@@ -289,3 +290,14 @@ IPv6 together:
 
 A point-to-point link (cellular, many VPNs) has a default route without a router, and then
 contributes nothing.
+
+**`InterfaceMonitor`** calls back on its loop, with a new snapshot, when the addresses of the
+interfaces that are up have changed.
+- The OS reports one change as several, and reports much else. The monitor reads the interfaces
+  two seconds after the first report (`settle`) and compares; a different order, a renamed
+  interface or one that is down is no change.
+- **Windows:** `NotifyUnicastIpAddressChange`. **Linux:** rtnetlink groups for addresses and links.
+  **macOS and iOS:** a routing socket.
+- **Android** refuses netlink to applications since version 11. There, and wherever else
+  `notifications()` is an error, the monitor looks every five seconds (`poll`).
+- No thread of its own; `check()` asks for a look, for example after a suspend.

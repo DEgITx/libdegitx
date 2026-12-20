@@ -430,9 +430,9 @@ libdegitx adds for it. Split into steps that can land independently:
   offload a datagram costs 0.15 µs instead of 2.5 µs on Windows and 2.8 instead of 6.1 µs on a
   phone. Fixed on the way: an IPv4 peer of a dual-stack socket has an IPv4 address; a UDP port is
   exclusive on Windows; Linux sockets hear only the groups they joined.
-- **13f interface monitor** — `net::InterfaceMonitor` on an `EventLoop`: netlink (Linux,
-  Android), `PF_ROUTE` (macOS, iOS, BSD), `NotifyIpInterfaceChange` (Windows); debounced change
-  callback plus the `network_interfaces()` snapshot.
+- **13f interface monitor** (done 2026-12-20) — `net::InterfaceMonitor` on an `EventLoop`: netlink
+  (Linux, Android), `PF_ROUTE` (macOS, iOS), `NotifyUnicastIpAddressChange` (Windows), polling
+  where none is to be had; debounced change callback with the `network_interfaces()` snapshot.
 - **13i files, paths, gateways** (done 2026-12-18) — what librats' `util/fs`, `util/os` and
   `util/network_utils` had beyond `sys` and `net`: positioned I/O and `resize` on `File`,
   `file_info`, `list_directory`, `copy_file`, owner-only files, `join_path` / `parent_path` /

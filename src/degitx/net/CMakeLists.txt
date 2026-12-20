@@ -7,12 +7,15 @@ degitx_add_component(net
         connect.hpp
         detail/owned_socket.hpp
         detail/parse.hpp
+        interface_monitor.cpp
+        interface_monitor.hpp
         interfaces.hpp
         io.hpp
         ip_address.cpp
         ip_address.hpp
         net.hpp
         platform/gateways.hpp
+        platform/interface_events.hpp
         platform/native.hpp
         platform/socket_api.hpp
         receive_buffer.cpp
@@ -31,6 +34,7 @@ degitx_add_component(net
         udp_batch.hpp
     WINDOWS_SOURCES
         platform/gateways_windows.cpp
+        platform/interface_events_windows.cpp
         platform/interfaces_windows.cpp
         platform/resolve_windows.cpp
         platform/socket_windows.cpp
@@ -42,8 +46,10 @@ degitx_add_component(net
         platform/udp_posix.cpp
     LINUX_SOURCES
         platform/gateways_linux.cpp
+        platform/interface_events_linux.cpp
     APPLE_SOURCES
         platform/gateways_apple.cpp
+        platform/interface_events_apple.cpp
     PUBLIC_DEPS
         degitx::core
         degitx::sys
