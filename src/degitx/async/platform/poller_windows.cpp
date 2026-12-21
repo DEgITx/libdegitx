@@ -4,7 +4,7 @@
 // completes exactly when a socket becomes ready (at once if it already is): the mechanism under
 // WSAPoll and select, used the same way by wepoll, libuv and mio. One request per socket covers
 // read, write, accept, connect, hang-up and reset on stream, datagram, listening and connecting
-// sockets alike. The design follows librats' io_poller (ARCHITECTURE §6.5).
+// sockets alike. Design: ARCHITECTURE §6.5.
 //
 // - Requests go through helper handles opened on \Device\Afd and associated with the port, not
 //   through the sockets: a socket never has to be associated with this port (an association is

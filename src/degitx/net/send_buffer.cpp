@@ -1,5 +1,5 @@
-// The design follows librats' chained_send_buffer (ARCHITECTURE §6.6), except that chunk
-// blocks are not zero-filled (librats filled them on every in-place append).
+// Design: ARCHITECTURE §6.6. Chunk blocks are not zero-filled: an in-place append writes
+// every byte it claims.
 
 #include <degitx/core/assert.hpp>
 #include <degitx/net/send_buffer.hpp>

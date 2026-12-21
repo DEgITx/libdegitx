@@ -1,4 +1,4 @@
-// The design follows librats' receive_buffer (ARCHITECTURE §6.6).
+// Design: ARCHITECTURE §6.6.
 
 #include <degitx/core/assert.hpp>
 #include <degitx/net/receive_buffer.hpp>

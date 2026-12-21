@@ -14,8 +14,6 @@
 //
 // Time is passed in (a loop's clock().now()), so the bucket is deterministic in tests.
 // Thread-safety: none.
-//
-// The design follows librats' token_bucket.
 
 #include <algorithm>
 #include <chrono>

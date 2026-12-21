@@ -49,8 +49,8 @@ inline std::uint32_t small_sigma1(std::uint32_t x) noexcept {
 
 // One round. Instead of shifting eight variables, callers rotate the argument order: after
 // step(a, ..., h), the next round is step(h, a, ..., g). This order of the additions and this
-// form of majority measured fastest with MSVC, GCC and Clang alike (the noise-c code librats
-// carried was 10% faster than other spellings with GCC and Clang).
+// form of majority measured fastest with MSVC, GCC and Clang alike (noise-c's spelling of it
+// was 10% faster than others with GCC and Clang).
 inline void step(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t& d,
                  std::uint32_t e, std::uint32_t f, std::uint32_t g, std::uint32_t& h,
                  std::uint32_t constant_plus_word) noexcept {

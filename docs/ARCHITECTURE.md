@@ -8,10 +8,10 @@ shared by every project instead of being re-implemented in each of them.
 
 Consumers, in order of adoption:
 1. **dxdemon** — background content-aggregation service (first consumer, drives priorities).
-2. **librats** — P2P networking library (will migrate from its own `core/`/`util/`).
+2. **librats** — P2P networking library, built on libdegitx since librats 4.0.
 3. Other projects (`dx`, `ii`, ...) later, as needed.
 
-Status: design agreed; stage 0 done, stage 1 (core) code complete (see `docs/PLAN.md`).
+Status and the order of the remaining work: `docs/PLAN.md`.
 Decisions that change this document are recorded as ADRs in `docs/adr/`.
 
 ---
