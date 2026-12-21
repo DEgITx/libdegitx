@@ -6,6 +6,9 @@ Versions are `0.x` until the API settles; consumers pin commits.
 ## Unreleased
 
 - Build:
+  - Android is recognized also when CC and CXX are the NDK's clang wrappers and no toolchain file is
+    used. Before, such a build took the target for Linux and lacked `logcat_sink`.
+  - `net` compiles with the headers of glibc 2.28, which lack `UDP_SEGMENT` and `UDP_GRO`.
   - The static libraries are position-independent unless `CMAKE_POSITION_INDEPENDENT_CODE` says
     otherwise, so that they link into shared ones: a plugin, a language binding.
   - `DEGITX_SANITIZE=thread;undefined` leaves out the `vptr` check, which TSan reported as data

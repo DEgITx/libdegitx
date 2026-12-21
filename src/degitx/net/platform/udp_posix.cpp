@@ -15,6 +15,17 @@
 #include <cstring>
 #include <utility>
 
+#if defined(__linux__)
+// Not declared by older C libraries (glibc 2.28, which manylinux_2_28 wheels are built on); the
+// values are fixed by the kernel's ABI. enable_offload() asks the running kernel for support.
+#if !defined(UDP_SEGMENT)
+#define UDP_SEGMENT 103 // Linux 4.18
+#endif
+#if !defined(UDP_GRO)
+#define UDP_GRO 104 // Linux 5.0
+#endif
+#endif
+
 namespace degitx::net::detail {
 namespace {
 

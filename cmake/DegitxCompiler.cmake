@@ -6,9 +6,21 @@
 
 include_guard(GLOBAL)
 
+include(CheckCXXSourceCompiles)
+
 # --- Target platform ---------------------------------------------------------------------------
 
-if(ANDROID)
+# CMake sets ANDROID only with the NDK's toolchain file. With CC and CXX pointed at the NDK's
+# <triple><api>-clang wrappers it reports plain Linux, and only the compiler knows better.
+if(NOT ANDROID AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    check_cxx_source_compiles("
+#if !defined(__ANDROID__)
+#error not Android
+#endif
+int main() { return 0; }" DEGITX_COMPILER_TARGETS_ANDROID)
+endif()
+
+if(ANDROID OR DEGITX_COMPILER_TARGETS_ANDROID)
     set(DEGITX_SYSTEM "android")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(DEGITX_SYSTEM "ios")
@@ -35,7 +47,6 @@ if(DEFINED DEGITX_EXPECTED_POINTER_SIZE AND NOT CMAKE_SIZEOF_VOID_P EQUAL DEGITX
         "(. tools/dev-env.ps1 -Arch x86 for x86 presets) in a new shell and configure with --fresh.")
 endif()
 
-include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("
 #if !defined(__i386__) && !defined(_M_IX86)
 #error not x86
