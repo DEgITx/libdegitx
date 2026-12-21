@@ -1,11 +1,14 @@
 #include <degitx/core/time.hpp>
 #include <degitx/core/utf8.hpp>
+#include <degitx/log/platform/local_time.hpp>
 #include <degitx/log/sink.hpp>
 
 #include <array>
-#include <charconv>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ratio>
 #include <string>
 #include <string_view>
 
@@ -19,15 +22,47 @@ constexpr std::string_view kHexDigits = "0123456789abcdef";
     return byte >= 0x20 && byte < 0x7F;
 }
 
-void append_padded(std::string& out, unsigned value, std::size_t width) {
-    std::array<char, 10> digits{};
-    const auto [end, error] = std::to_chars(digits.data(), digits.data() + digits.size(), value);
-    static_cast<void>(error); // 10 digits always fit an unsigned
-    const auto count = static_cast<std::size_t>(end - digits.data());
-    if (count < width) {
-        out.append(width - count, '0');
+// Writes the last `width` decimal digits of `value` at `at`; returns the position after them.
+char* put_digits(char* at, unsigned value, std::size_t width) noexcept {
+    for (std::size_t i = width; i > 0; --i) {
+        at[i - 1] = static_cast<char>('0' + (value % 10));
+        value /= 10;
     }
-    out.append(digits.data(), count);
+    return at + width;
+}
+
+// The offset of local time from UTC, in whole minutes as RFC 3339 has it. The system is asked once
+// per minute of log time: clocks change on a whole minute, so the answer holds for all of it. The
+// minute and its offset are one atomic word, so sinks on several threads need no lock; at worst
+// two of them ask the same question.
+[[nodiscard]] std::chrono::minutes utc_offset(UtcTime time) noexcept {
+    // The minute since 1970 above, the offset (biased, to be positive) in the low bits.
+    constexpr int kOffsetBits = 12;
+    constexpr std::int64_t kOffsetBias = std::int64_t{1} << (kOffsetBits - 1);
+    constexpr std::int64_t kOffsetMask = (std::int64_t{1} << kOffsetBits) - 1;
+    static constinit std::atomic<std::int64_t> cache{INT64_MIN}; // no minute a UtcTime can have
+
+    // Not std::chrono::minutes, which has 32 bits in MSVC's library: enough until the year 6053.
+    using Minutes = std::chrono::duration<std::int64_t, std::ratio<60>>;
+    const std::int64_t minute = std::chrono::floor<Minutes>(time).time_since_epoch().count();
+    const std::int64_t cached = cache.load(std::memory_order_relaxed);
+    if (cached >> kOffsetBits == minute) {
+        return std::chrono::minutes((cached & kOffsetMask) - kOffsetBias);
+    }
+    // No sane clock is outside these years, and not every system can convert them.
+    constexpr std::int64_t kFirst = degitx::detail::days_from_civil(1601, 1, 1) * 24 * 60;
+    constexpr std::int64_t kEnd = degitx::detail::days_from_civil(10000, 1, 1) * 24 * 60;
+    if (minute < kFirst || minute >= kEnd) {
+        return {};
+    }
+    const auto offset =
+        std::chrono::duration_cast<std::chrono::minutes>(detail::system_utc_offset(time));
+    if (offset <= -std::chrono::days(1) || offset >= std::chrono::days(1)) {
+        return {}; // no zone is that far away; the cache could not hold it either
+    }
+    cache.store((minute * (kOffsetMask + 1)) + offset.count() + kOffsetBias,
+                std::memory_order_relaxed);
+    return offset;
 }
 
 [[nodiscard]] std::string_view level_color(Level level) noexcept {
@@ -46,6 +81,29 @@ void append_padded(std::string& out, unsigned value, std::size_t width) {
         break;
     }
     return {};
+}
+
+// Colors for categories, from the 256-color palette: legible on black and on white, distinct from
+// each other, and none of them the red, yellow, green or cyan of the levels.
+constexpr std::array<std::string_view, 14> kCategoryColors = {
+    "\x1b[38;5;202m", // orange
+    "\x1b[38;5;137m", // tan
+    "\x1b[38;5;136m", // ochre
+    "\x1b[38;5;36m",  // teal
+    "\x1b[38;5;33m",  // blue
+    "\x1b[38;5;67m",  // steel blue
+    "\x1b[38;5;104m", // slate
+    "\x1b[38;5;141m", // lavender
+    "\x1b[38;5;171m", // orchid
+    "\x1b[38;5;201m", // magenta
+    "\x1b[38;5;133m", // plum
+    "\x1b[38;5;206m", // pink
+    "\x1b[38;5;198m", // rose
+    "\x1b[38;5;175m", // dusty pink
+};
+
+[[nodiscard]] std::string_view category_color(const Category& category) noexcept {
+    return kCategoryColors[category.name_hash() % kCategoryColors.size()];
 }
 
 constexpr std::string_view kDim = "\x1b[2m";
@@ -77,27 +135,44 @@ std::string_view level_label(Level level) noexcept {
     return "?";
 }
 
-void append_timestamp(std::string& out, UtcTime time) {
-    const UtcDateTime date = to_date_time(time);
+void append_timestamp(std::string& out, UtcTime time, TimeFormat format) {
+    if (format == TimeFormat::none) {
+        return;
+    }
+    const bool utc = format == TimeFormat::utc;
+    const std::chrono::minutes offset = utc ? std::chrono::minutes(0) : utc_offset(time);
+    const UtcDateTime date = to_date_time(time + offset);
+
+    std::array<char, 32> text{};
+    char* at = text.data();
     // Years outside 0..9999 cannot appear in log records from a sane clock; print them anyway.
     if (date.year < 0 || date.year > 9999) {
         out += std::to_string(date.year);
     } else {
-        append_padded(out, static_cast<unsigned>(date.year), 4);
+        at = put_digits(at, static_cast<unsigned>(date.year), 4);
     }
-    out += '-';
-    append_padded(out, date.month, 2);
-    out += '-';
-    append_padded(out, date.day, 2);
-    out += 'T';
-    append_padded(out, date.hour, 2);
-    out += ':';
-    append_padded(out, date.minute, 2);
-    out += ':';
-    append_padded(out, date.second, 2);
-    out += '.';
-    append_padded(out, date.microsecond / 1000, 3);
-    out += 'Z';
+    *at++ = '-';
+    at = put_digits(at, date.month, 2);
+    *at++ = '-';
+    at = put_digits(at, date.day, 2);
+    *at++ = utc ? 'T' : ' ';
+    at = put_digits(at, date.hour, 2);
+    *at++ = ':';
+    at = put_digits(at, date.minute, 2);
+    *at++ = ':';
+    at = put_digits(at, date.second, 2);
+    *at++ = '.';
+    at = put_digits(at, date.microsecond / 1000, 3);
+    if (utc) {
+        *at++ = 'Z';
+    } else if (format == TimeFormat::local_offset) {
+        *at++ = offset.count() < 0 ? '-' : '+';
+        const auto minutes = static_cast<unsigned>(std::chrono::abs(offset).count());
+        at = put_digits(at, minutes / 60, 2);
+        *at++ = ':';
+        at = put_digits(at, minutes % 60, 2);
+    }
+    out.append(text.data(), at);
 }
 
 void append_escaped(std::string& out, std::string_view message) {
@@ -153,11 +228,11 @@ void append_escaped(std::string& out, std::string_view message) {
 }
 
 void append_line(std::string& out, const Record& record, const LineFormat& format) {
-    if (format.time) {
+    if (format.time != TimeFormat::none) {
         if (format.color) {
             out += kDim;
         }
-        append_timestamp(out, record.time);
+        append_timestamp(out, record.time, format.time);
         if (format.color) {
             out += kReset;
         }
@@ -180,7 +255,14 @@ void append_line(std::string& out, const Record& record, const LineFormat& forma
         out += "] ";
     }
     if (record.category != nullptr) {
+        const bool colored = format.color && format.category_color;
+        if (colored) {
+            out += category_color(*record.category);
+        }
         out += record.category->name();
+        if (colored) {
+            out += kReset;
+        }
         out += ": ";
     }
     append_escaped(out, record.message);

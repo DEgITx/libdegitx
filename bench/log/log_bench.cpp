@@ -120,7 +120,7 @@ void BM_std_format_baseline(benchmark::State& state) {
 }
 BENCHMARK(BM_std_format_baseline);
 
-void BM_append_line(benchmark::State& state) {
+void BM_append_line(benchmark::State& state, const LineFormat& format) {
     const std::string_view message = "request 12345 took 125 us from 192.0.2.1 (cache: hit)";
     const Record record{
         .level = Level::info,
@@ -134,12 +134,14 @@ void BM_append_line(benchmark::State& state) {
     std::string line;
     for (auto _ : state) {
         line.clear();
-        append_line(line, record);
+        append_line(line, record, format);
         benchmark::DoNotOptimize(line.data());
     }
     state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(message.size()));
 }
-BENCHMARK(BM_append_line);
+BENCHMARK_CAPTURE(BM_append_line, utc, LineFormat{.time = TimeFormat::utc});
+BENCHMARK_CAPTURE(BM_append_line, local, LineFormat{});
+BENCHMARK_CAPTURE(BM_append_line, local_color, LineFormat{.color = true});
 
 } // namespace
 } // namespace degitx::log

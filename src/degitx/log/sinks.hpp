@@ -55,7 +55,9 @@ struct FileOptions {
     std::uint32_t max_files = 5;
     // Rotate a non-empty existing file when the sink opens, so every run starts a new file.
     bool rotate_on_open = false;
-    LineFormat format = {}; // `color` is ignored
+    // `color` is ignored. For files that are read in other time zones, consider
+    // {.time = TimeFormat::local_offset}.
+    LineFormat format = {};
 };
 
 // Appends lines to the file at `path` (UTF-8), creating it; the directory must exist. Output is

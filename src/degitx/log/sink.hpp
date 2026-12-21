@@ -6,7 +6,7 @@
 // sink (see logger.hpp), and each sink lays it out for its destination. append_line() is the
 // standard one-line layout that the console and file sinks use, and custom sinks may reuse:
 //
-//   2026-12-13T10:15:30.123Z INFO  [18244] net: connected to 192.0.2.1:443
+//   2026-12-13 12:15:30.123 INFO  [18244] net: connected to 192.0.2.1:443
 //
 // Messages are untrusted text (they often quote network input), so the layout escapes them:
 // control characters become "\n", "\r", "\t"-style or "\xNN" escapes, C1 controls "\u{NN}", and
@@ -58,13 +58,25 @@ public:
     virtual void flush() noexcept {}
 };
 
+// How a line gives the time of its record, always to the millisecond. Local time is that of the
+// computer's time zone; a change of the zone shows within a minute.
+enum class TimeFormat : std::uint8_t {
+    none,
+    local,        // "2026-12-13 12:15:30.123": to be read here and now. It does not say which zone
+                  // it is, and the hour before clocks are set back happens twice.
+    local_offset, // "2026-12-13 12:15:30.123+02:00": the same with the offset from UTC, so it is
+                  // one instant wherever it is read (RFC 3339, parse_rfc3339 reads it)
+    utc,          // "2026-12-13T10:15:30.123Z"
+};
+
 // Which fields append_line() writes.
 struct LineFormat {
-    bool time = true;    // "2026-12-13T10:15:30.123Z " (UTC, milliseconds)
-    bool level = true;   // "INFO  " (padded to 5 characters)
-    bool thread = true;  // "[18244] "
-    bool source = false; // " (file.cpp:42)" after the message (file name without directories)
-    bool color = false;  // ANSI colors for the level (and dimmed time) on terminals
+    TimeFormat time = TimeFormat::local;
+    bool level = true;          // "INFO  " (padded to 5 characters)
+    bool thread = true;         // "[18244] "
+    bool source = false;        // " (file.cpp:42)" after the message (file name only)
+    bool color = false;         // ANSI colors: the level, the category, a dimmed time
+    bool category_color = true; // with `color`: each category in a color of its own
 };
 
 // Appends one record as a line: [time] [level] [thread] category: message [source] "\n".
@@ -73,8 +85,9 @@ DEGITX_API void append_line(std::string& out, const Record& record, const LineFo
 // Appends `message` escaped as described at the top of this file (no newline).
 DEGITX_API void append_escaped(std::string& out, std::string_view message);
 
-// Appends "YYYY-MM-DDTHH:MM:SS.mmmZ" (24 characters).
-DEGITX_API void append_timestamp(std::string& out, UtcTime time);
+// Appends `time` in one of the forms above (nothing for TimeFormat::none).
+DEGITX_API void append_timestamp(std::string& out, UtcTime time,
+                                 TimeFormat format = TimeFormat::utc);
 
 // "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF".
 [[nodiscard]] DEGITX_API std::string_view level_label(Level level) noexcept;

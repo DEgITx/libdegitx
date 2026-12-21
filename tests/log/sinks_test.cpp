@@ -70,6 +70,26 @@ TEST(FileSinkTest, AppendsLinesOnFlush) {
     EXPECT_EQ(written[0].find('\x1b'), std::string::npos); // never colors in files
 }
 
+TEST(FileSinkTest, TimeIsLocalUnlessChosenOtherwise) {
+    const TempDir dir;
+    const Record one = record("one");
+    const auto written = [&](const std::string& path, const FileOptions& options) {
+        Result<std::shared_ptr<Sink>> sink = file_sink(path, options);
+        EXPECT_TRUE(sink);
+        (*sink)->write(one);
+        (*sink)->flush();
+        return read(path);
+    };
+    const auto expected = [&](TimeFormat format) {
+        std::string line;
+        append_timestamp(line, one.time, format);
+        return line + " INFO  [7] test.sinks: one\n";
+    };
+    EXPECT_EQ(written(dir.file("default.log"), {}), expected(TimeFormat::local));
+    EXPECT_EQ(written(dir.file("offset.log"), {.format = {.time = TimeFormat::local_offset}}),
+              expected(TimeFormat::local_offset));
+}
+
 TEST(FileSinkTest, ReopeningAppends) {
     const TempDir dir;
     const std::string path = dir.file("app.log");
@@ -87,7 +107,7 @@ TEST(FileSinkTest, ReopeningAppends) {
 TEST(FileSinkTest, RotatesBySize) {
     const TempDir dir;
     const std::string path = dir.file("app.log");
-    const LineFormat bare{.time = false, .level = false, .thread = false};
+    const LineFormat bare{.time = TimeFormat::none, .level = false, .thread = false};
     // Every line is "test.sinks: NN\n" (15 bytes): four fit in 64 bytes.
     Result<std::shared_ptr<Sink>> sink =
         file_sink(path, {.max_size = 64, .max_files = 2, .format = bare});
@@ -124,7 +144,7 @@ TEST(FileSinkTest, LongLineIsWrittenWhole) {
 TEST(FileSinkTest, NoHistoryTruncates) {
     const TempDir dir;
     const std::string path = dir.file("app.log");
-    const LineFormat bare{.time = false, .level = false, .thread = false};
+    const LineFormat bare{.time = TimeFormat::none, .level = false, .thread = false};
     Result<std::shared_ptr<Sink>> sink =
         file_sink(path, {.max_size = 40, .max_files = 0, .format = bare});
     ASSERT_TRUE(sink);

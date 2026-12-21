@@ -7,7 +7,7 @@ Design decisions: [ADR 0004](../adr/0004-logging.md).
 | Header | Contents |
 |---|---|
 | `category.hpp` | `Level`, `to_string`, `parse_level`, `Category`, `DEGITX_LOG_CATEGORY`, `set_levels`, `categories` |
-| `sink.hpp` | `Record`, `Sink`, `LineFormat`, `append_line`, `append_escaped`, `append_timestamp`, `level_label` |
+| `sink.hpp` | `Record`, `Sink`, `LineFormat`, `TimeFormat`, `append_line`, `append_escaped`, `append_timestamp`, `level_label` |
 | `logger.hpp` | `DEGITX_LOG_{TRACE,DEBUG,INFO,WARN,ERROR}`, `DEGITX_LOG`, `add_sink`, `remove_sink`, `clear_sinks`, `flush`, `dropped_records`, `AsyncLogging`, `AsyncOptions`, `assert_handler` |
 | `sinks.hpp` | `console_sink`, `file_sink`, `logcat_sink`, `os_log_sink`, `debug_output_sink` |
 | `log.hpp` | all of the above |
@@ -73,8 +73,23 @@ int main(int argc, char** argv) {
 - A `Record` has the level, the category, the UTC time, the OS thread id
   (`sys::current_thread_id`, cached per thread), the message, and `__FILE__`/`__LINE__`.
 - `append_line` is the standard layout:
-  - default fields: `2026-12-13T10:15:30.123Z INFO  [18244] net: message`;
+  - default fields: `2026-12-13 12:15:30.123 INFO  [18244] net: message`;
   - `LineFormat` selects fields, adds the source (`(socket.cpp:42)`) and ANSI colors.
+- **The time** is local by default, in one of the forms of `TimeFormat`:
+  - `local`, `2026-12-13 12:15:30.123`: the default of the console and of files;
+  - `local_offset`, `2026-12-13 12:15:30.123+02:00`: for files that are compared with those of
+    computers in other zones. It also tells apart the two passes of the hour before clocks are set
+    back. `parse_rfc3339` reads this form;
+  - `utc`, `2026-12-13T10:15:30.123Z`: for servers in several zones and for log collectors;
+  - `none`.
+  - The system is asked for the zone once per minute of log time and the answer kept in one atomic
+    word, so local time costs a line no more than UTC. Clocks change on a whole minute, so the
+    kept offset is exact; a new zone in the system's settings shows within a minute.
+- **Colors** (`LineFormat::color`, which `console_sink` sets) are for the level, a dimmed time, and
+  the category: each has a color of its own out of 14, legible on dark and light backgrounds and
+  none of them a level's. It follows from a hash of the name made at compile time
+  (`Category::name_hash()`), so it is the same in every run and costs nothing to find. With more
+  categories than colors some share one. `category_color = false` leaves the names plain.
 - **Messages are escaped**, because they quote untrusted input (feed titles, peer addresses):
   - C0 controls become `\n`, `\r`, `\t` or `\xNN`;
   - DEL becomes `\x7f`;
@@ -173,6 +188,9 @@ everywhere.
   - Prefix matching, longest-match and later-item-wins rules.
   - Late registration and unregistration, and the category listing.
   - Escaping of every control class and of invalid UTF-8; line layouts.
+  - Local time: both changes of the clocks, zones of 45 and of negative 30 minutes (POSIX), every
+    day of a year against the C library, every half hour of a year read back with `parse_rfc3339`,
+    several threads, years no zone covers.
   - Arguments of disabled statements are not evaluated; compile-time removal
     (`min_level_test.cpp`).
   - Record fields, runtime format errors, long messages.

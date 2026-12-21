@@ -79,6 +79,16 @@ The reference implementations fail in known ways (PLAN appendix A):
 7. **Platform sinks exist everywhere** and return `Errc::unsupported` off their platform, so
    consumer code needs no `#if`.
 
+8. **Lines have local time** (changed 2026-12-21; it was UTC in the form of RFC 3339).
+   - A log is mostly read by a person, next to a clock that shows local time. The console
+     and files have it in the same short form, without the zone.
+   - The price: a file does not say which zone it is from, and the hour before clocks are set back
+     is in it twice. Where that matters, `TimeFormat::local_offset` or `utc` is one option away.
+   - The offset is cached per minute instead of calling `localtime` per line, which takes a
+     process-wide lock in glibc.
+   - Colors of categories are chosen by a hash of the name that `Category` computes at compile
+     time, not by a table to configure.
+
 ## Consequences
 - **Costs on the producer:**
   - a disabled statement is about a nanosecond;

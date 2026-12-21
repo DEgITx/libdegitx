@@ -9,14 +9,17 @@ degitx_add_component(log
         logger.cpp
         logger.hpp
         platform/console_platform.hpp
+        platform/local_time.hpp
         sink.hpp
         sinks.cpp
         sinks.hpp
     WINDOWS_SOURCES
         platform/console_windows.cpp
         platform/debug_output_windows.cpp
+        platform/local_time_windows.cpp
     POSIX_SOURCES
         platform/console_posix.cpp
+        platform/local_time_posix.cpp
     ANDROID_SOURCES
         platform/logcat_android.cpp
     APPLE_SOURCES

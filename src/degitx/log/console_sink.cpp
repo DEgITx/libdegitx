@@ -60,7 +60,8 @@ public:
 
 private:
     // The journal records time, process and thread itself, and shows levels in color.
-    static constexpr LineFormat kJournalFormat{.time = false, .level = false, .thread = false};
+    static constexpr LineFormat kJournalFormat{
+        .time = TimeFormat::none, .level = false, .thread = false};
 
     detail::ConsoleTarget target_;
     LineFormat format_;

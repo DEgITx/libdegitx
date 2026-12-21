@@ -32,7 +32,8 @@ public:
     void write(const Record& record) noexcept override {
         // logcat records time, process, thread and level itself.
         text_.clear();
-        append_line(text_, record, LineFormat{.time = false, .level = false, .thread = false});
+        append_line(text_, record,
+                    LineFormat{.time = TimeFormat::none, .level = false, .thread = false});
         if (!text_.empty() && text_.back() == '\n') {
             text_.pop_back();
         }

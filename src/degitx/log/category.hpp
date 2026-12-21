@@ -19,6 +19,7 @@
 // change is seen by other threads promptly but without ordering against their other memory.
 
 #include <degitx/core/export.hpp>
+#include <degitx/core/hash.hpp>
 #include <degitx/core/result.hpp>
 
 #include <algorithm>
@@ -73,7 +74,8 @@ inline constexpr Level kDefaultLevel = Level::info;
 class Category {
 public:
     // Constant-evaluated in DEGITX_LOG_CATEGORY: an invalid name fails to compile.
-    constexpr explicit Category(std::string_view name) noexcept : name_(name) {
+    constexpr explicit Category(std::string_view name) noexcept
+        : name_(name), name_hash_(static_cast<std::uint8_t>(hash_bytes(name, kNameHashSeed))) {
         if (!is_valid_name(name)) {
             invalid_category_name(); // not constexpr: a compile error in constant evaluation
         }
@@ -90,6 +92,10 @@ public:
     ~Category() = default;
 
     [[nodiscard]] constexpr std::string_view name() const noexcept { return name_; }
+
+    // A small hash of the name, computed at compile time: sinks choose the color of a category by
+    // it. The same in every process, but not a stable format: a new version may change it.
+    [[nodiscard]] constexpr std::uint8_t name_hash() const noexcept { return name_hash_; }
 
     [[nodiscard]] Level level() const noexcept { return level_.load(std::memory_order_relaxed); }
 
@@ -109,9 +115,14 @@ public:
     }
 
 private:
+    // Chosen so that the related categories of librats (its transport, its DHT, its BitTorrent)
+    // differ in color among themselves (format.cpp); any other value works as well.
+    static constexpr std::uint64_t kNameHashSeed = 2'405'662;
+
     DEGITX_API static void invalid_category_name() noexcept;
 
     std::string_view name_;
+    std::uint8_t name_hash_;
     mutable std::atomic<Level> level_{kDefaultLevel};
 };
 

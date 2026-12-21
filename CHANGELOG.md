@@ -5,6 +5,14 @@ Versions are `0.x` until the API settles; consumers pin commits.
 
 ## Unreleased
 
+- `log`: lines have local time and colored categories.
+  - Breaking: `LineFormat::time` is a `TimeFormat` (`none`, `local`, `local_offset`, `utc`), not a
+    `bool`. Migration: `false` is `TimeFormat::none`, `true` is `TimeFormat::utc` for the lines as
+    they were.
+  - The default is `2026-12-13 12:15:30.123`, was `2026-12-13T10:15:30.123Z`. What parses log
+    files must expect it, or pass `{.format = {.time = TimeFormat::utc}}` to `file_sink`.
+  - On a terminal each category has a color of its own; `LineFormat::category_color` turns that off.
+  - Laying out a line takes about a third less time than before.
 - Build:
   - Android is recognized also when CC and CXX are the NDK's clang wrappers and no toolchain file is
     used. Before, such a build took the target for Linux and lacked `logcat_sink`.
