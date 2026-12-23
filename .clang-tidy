@@ -51,7 +51,7 @@ CheckOptions:
   - { key: readability-identifier-naming.TypeAliasCase,              value: CamelCase }
   - { key: readability-identifier-naming.TypedefCase,                value: CamelCase }
   # Standard-library-compatible member types (value_type, iterator, promise_type, ...).
-  - { key: readability-identifier-naming.TypeAliasIgnoredRegexp,     value: '^([a-z_]+_type|rebind|is_transparent|is_avalanching|hasher|key_equal|time_point|iterator_concept|iterator_category|iterator|const_iterator|reverse_iterator|const_reverse_iterator|reference|const_reference|pointer|const_pointer)$' }
+  - { key: readability-identifier-naming.TypeAliasIgnoredRegexp,     value: '^([a-z_]+_type|rebind|is_transparent|is_avalanching|is_always_equal|propagate_on_container_[a-z_]+|hasher|key_equal|time_point|iterator_concept|iterator_category|iterator|const_iterator|reverse_iterator|const_reverse_iterator|reference|const_reference|pointer|const_pointer)$' }
   - { key: readability-identifier-naming.FunctionCase,               value: lower_case }
   - { key: readability-identifier-naming.MethodCase,                 value: lower_case }
   - { key: readability-identifier-naming.ParameterCase,              value: lower_case }

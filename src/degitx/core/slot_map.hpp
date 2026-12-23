@@ -255,11 +255,11 @@ public:
     [[nodiscard]] size_type capacity() const noexcept { return capacity_; }
     [[nodiscard]] static constexpr size_type max_size() noexcept {
         // An object, its generation and its place on the free list, and room to align.
-        constexpr std::size_t slot = sizeof(T) + (2 * sizeof(std::uint32_t));
-        constexpr auto bytes =
+        constexpr std::size_t kSlot = sizeof(T) + (2 * sizeof(std::uint32_t));
+        constexpr auto kBytes =
             static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)());
         return (std::min)(size_type{(std::numeric_limits<std::uint32_t>::max)()} - 1,
-                          (bytes - 2 * sizeof(Unit)) / slot);
+                          (kBytes - 2 * sizeof(Unit)) / kSlot);
     }
 
     // Makes room for `count` objects in total: exactly that much, if there is less. Until there are
@@ -432,8 +432,8 @@ private:
     };
 
     [[nodiscard]] static constexpr std::size_t generations_offset(std::size_t slots) noexcept {
-        constexpr std::size_t align = alignof(std::uint32_t);
-        return (slots * sizeof(T) + align - 1) / align * align;
+        constexpr std::size_t kAlign = alignof(std::uint32_t);
+        return (slots * sizeof(T) + kAlign - 1) / kAlign * kAlign;
     }
     [[nodiscard]] static constexpr std::size_t unit_count(std::size_t slots) noexcept {
         const std::size_t bytes = generations_offset(slots) + (2 * slots * sizeof(std::uint32_t));

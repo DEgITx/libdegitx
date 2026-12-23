@@ -272,15 +272,15 @@ public:
     void assign(std::string_view text) {
         const size_type count = text.size();
         if (is_inline() && count <= kInlineCapacity) {
-            detail::copy_text(rep_.chars.data(), text.data(), count);
+            detail::copy_text(rep_.chars.data(), text.data(), text.size());
             set_inline_size(count);
         } else if (!is_inline() && count <= heap_capacity()) {
-            detail::copy_text(rep_.heap.data, text.data(), count);
+            detail::copy_text(rep_.heap.data, text.data(), text.size());
             set_heap_size(count);
         } else {
             // Longer than the capacity, so it is no part of this string.
             release_heap();
-            init_heap(text.data(), count);
+            init_heap(text.data(), text.size());
         }
     }
 
@@ -309,6 +309,7 @@ public:
     // Formats straight into this string (std::format syntax). An argument may view this string,
     // but not through its c_str(): the terminator is the first character to be overwritten.
     template <class... Args>
+    // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward): make_format_args takes lvalues
     void append_format(std::format_string<Args...> format, Args&&... args) {
         append_vformat(format.get(), std::make_format_args(args...));
     }
@@ -427,6 +428,7 @@ private:
         // The empty string. In whole words: a string that is moved right after one byte of it was
         // written waits for that byte to reach the cache (a failed store forwarding, 2 ns).
         Rep() noexcept : words{0, 0, std::uint64_t{kInlineCapacity} << 56U} {}
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): the caller writes it
         explicit Rep(NotInitialized /*tag*/) noexcept {}
 
         Heap heap;
@@ -619,6 +621,7 @@ struct Hash<BasicString<Alloc>> : Hash<std::string_view> {};
 } // namespace degitx
 
 template <class Alloc>
+// NOLINTNEXTLINE(cert-dcl58-cpp): specializing for a type of our own is allowed
 struct std::formatter<degitx::BasicString<Alloc>> : std::formatter<std::string_view> {
     template <class Context>
     auto format(const degitx::BasicString<Alloc>& text, Context& context) const {

@@ -140,6 +140,7 @@ public:
             set_size(text.size());
         } else { // too long to be a part of this string
             size_ = 0;
+            // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage): longer than the room left
             append_and_cut(text.data());
         }
         return *this;
@@ -154,6 +155,7 @@ public:
             detail::copy_text(text_.data() + old_size, text.data(), text.size());
             set_size(old_size + text.size());
         } else {
+            // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage): longer than the room left
             append_and_cut(text.data());
         }
         return *this;
@@ -175,6 +177,7 @@ public:
     // Formats straight into this string (std::format syntax). An argument may view this string,
     // but not through its c_str(): the terminator is the first character to be overwritten.
     template <class... Args>
+    // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward): make_format_args takes lvalues
     FixedString& append_format(std::format_string<Args...> format, Args&&... args) {
         append_vformat(format.get(), std::make_format_args(args...));
         return *this;
@@ -262,6 +265,7 @@ struct Hash<FixedString<N>> : Hash<std::string_view> {};
 } // namespace degitx
 
 template <std::size_t N>
+// NOLINTNEXTLINE(cert-dcl58-cpp): specializing for a type of our own is allowed
 struct std::formatter<degitx::FixedString<N>> : std::formatter<std::string_view> {
     template <class Context>
     auto format(const degitx::FixedString<N>& text, Context& context) const {
