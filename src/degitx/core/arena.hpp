@@ -21,16 +21,26 @@
 // exhausted arena throws std::bad_alloc like any memory_resource. Requests that cannot be
 // represented (size + alignment overflow) are a checked failure.
 //
+// For arrays and objects without a container, on this arena and on VirtualArena:
+//
+//     std::span<Vertex> vertices = arena_array<Vertex>(arena, count);
+//     Node* node = arena_create<Node>(arena, parent);
+//
 // Rules: objects allocated after a marker must be destroyed before rewinding to it (declare the
 // ArenaScope before the containers that use the arena); the arena must outlive everything
 // allocated from it. In AddressSanitizer builds memory that is not handed out is poisoned, so
 // a use after rewind/reset is reported. Not thread-safe: one arena per thread or per task.
 
+#include <degitx/core/assert.hpp>
 #include <degitx/core/export.hpp>
 
 #include <cstddef>
+#include <limits>
+#include <memory>
 #include <memory_resource>
 #include <span>
+#include <type_traits>
+#include <utility>
 
 namespace degitx {
 
@@ -123,10 +133,12 @@ private:
     std::pmr::memory_resource* upstream_;
 };
 
-// Rewinds `arena` to the position at construction when the scope ends.
+// Rewinds `arena` (a MonotonicArena or a VirtualArena) to the position at construction when the
+// scope ends.
+template <class Arena>
 class [[nodiscard]] ArenaScope {
 public:
-    explicit ArenaScope(MonotonicArena& arena) noexcept : arena_(&arena), marker_(arena.marker()) {}
+    explicit ArenaScope(Arena& arena) noexcept : arena_(&arena), marker_(arena.marker()) {}
 
     ArenaScope(const ArenaScope&) = delete;
     ArenaScope& operator=(const ArenaScope&) = delete;
@@ -135,11 +147,41 @@ public:
 
     ~ArenaScope() { arena_->rewind(marker_); }
 
-    [[nodiscard]] MonotonicArena& arena() const noexcept { return *arena_; }
+    [[nodiscard]] Arena& arena() const noexcept { return *arena_; }
 
 private:
-    MonotonicArena* arena_;
-    MonotonicArena::Marker marker_;
+    Arena* arena_;
+    typename Arena::Marker marker_;
 };
+
+// Uninitialized room for `count` objects of T in `arena`: write each before reading it. The arena
+// calls no destructors, so T must not need one. Fails like the allocate() of the arena.
+template <class T, class Arena>
+    requires std::is_trivially_destructible_v<T>
+[[nodiscard]] std::span<T> arena_array_for_overwrite(Arena& arena, std::size_t count) {
+    if (count == 0) {
+        return {};
+    }
+    DEGITX_CHECK_MSG(count <= (std::numeric_limits<std::size_t>::max)() / sizeof(T),
+                     "arena_array: {} elements overflow the size", count);
+    return {static_cast<T*>(arena.allocate(count * sizeof(T), alignof(T))), count};
+}
+
+// The same, value-initialized: zeros for numbers and pointers, the default constructor for classes.
+template <class T, class Arena>
+    requires std::is_trivially_destructible_v<T>
+[[nodiscard]] std::span<T> arena_array(Arena& arena, std::size_t count) {
+    const std::span<T> array = arena_array_for_overwrite<T>(arena, count);
+    std::uninitialized_value_construct_n(array.data(), array.size());
+    return array;
+}
+
+// One object in `arena`. Never null; freed, not destroyed, with the rest of the arena.
+template <class T, class Arena, class... Args>
+    requires std::is_trivially_destructible_v<T>
+[[nodiscard]] T* arena_create(Arena& arena, Args&&... args) {
+    return std::construct_at(static_cast<T*>(arena.allocate(sizeof(T), alignof(T))),
+                             std::forward<Args>(args)...);
+}
 
 } // namespace degitx

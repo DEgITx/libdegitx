@@ -8,6 +8,7 @@ degitx_add_bench(core
         queue_bench.cpp
         random_bench.cpp
         result_bench.cpp
+        string_bench.cpp
         strings_bench.cpp
         time_bench.cpp
         version_bench.cpp

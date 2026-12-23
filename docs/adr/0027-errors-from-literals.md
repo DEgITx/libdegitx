@@ -33,7 +33,7 @@ Three smaller pieces that the engine dx needs from its base layer (PLAN stage 15
 4. **`FixedBitSet<N>`**: inside the object, trivially copyable, `constexpr`. It shares its word
    operations with `BitSet` (`detail/bit_words.hpp`), so there is one implementation of each.
 
-Measured on Windows x64 (MSVC 19.44, release, Intel Core Ultra 7 265KF, pinned to one core, ns):
+Measured on Windows x64 (MSVC 19.44, release, Intel Core Ultra 7 265KF, pinned to one efficiency core, ns):
 
 | | before | now |
 |---|---|---|

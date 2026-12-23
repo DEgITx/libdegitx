@@ -15,13 +15,19 @@
 // Intervals with begin > end are a precondition violation (DEGITX_ASSERT); an empty interval
 // (begin == end) is ignored. T is an integer type; because intervals are half-open, the maximum
 // value of T itself can never be in the set. Not thread-safe.
+//
+// Alloc supplies the memory of the vector (ResourceAllocator, for one of a memory resource). It is
+// touched only when the number of intervals passes capacity(): reserve(n) keeps a set of up to n
+// intervals off the heap.
 
 #include <degitx/core/assert.hpp>
 
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <memory>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 namespace degitx {
@@ -38,15 +44,21 @@ struct Interval {
     [[nodiscard]] friend constexpr bool operator==(const Interval&, const Interval&) = default;
 };
 
-template <std::integral T>
+template <std::integral T, class Alloc = std::allocator<Interval<T>>>
 class IntervalSet {
+    using Intervals = std::vector<Interval<T>, Alloc>;
+
 public:
     using value_type = Interval<T>;
+    using allocator_type = Alloc;
     using size_type = std::size_t;
-    using const_iterator = typename std::vector<Interval<T>>::const_iterator;
+    using const_iterator = typename Intervals::const_iterator;
     using iterator = const_iterator;
 
-    IntervalSet() noexcept = default;
+    IntervalSet() noexcept(std::is_nothrow_default_constructible_v<Alloc>) = default;
+    explicit IntervalSet(const Alloc& allocator) noexcept : intervals_(allocator) {}
+
+    [[nodiscard]] Alloc get_allocator() const noexcept { return intervals_.get_allocator(); }
 
     // --- Intervals, lowest first ------------------------------------------------------------
 
@@ -67,6 +79,11 @@ public:
     // How many values are in the set. Disjoint lengths cannot sum past the range of T.
     [[nodiscard]] T covered() const noexcept { return covered_; }
 
+    // How many intervals fit without an allocation.
+    [[nodiscard]] size_type capacity() const noexcept { return intervals_.capacity(); }
+    void reserve(size_type intervals) { intervals_.reserve(intervals); }
+
+    // Keeps the memory.
     void clear() noexcept {
         intervals_.clear();
         covered_ = T{};
@@ -145,6 +162,19 @@ public:
         intervals_.erase(out, last);
         covered_ = static_cast<T>(covered_ - removed);
         return removed;
+    }
+
+    // Removes the `count` lowest values of one interval of this set, all of it at most: erase() for
+    // a caller who has found the interval already.
+    void erase_front(const_iterator interval, T count) {
+        const auto index = static_cast<size_type>(interval - intervals_.cbegin());
+        DEGITX_ASSERT(index < size() && count >= T{} && count <= interval->length());
+        Interval<T>& target = intervals_[index];
+        target.begin = static_cast<T>(target.begin + count);
+        covered_ = static_cast<T>(covered_ - count);
+        if (target.begin == target.end) {
+            intervals_.erase(interval);
+        }
     }
 
     // --- Queries ----------------------------------------------------------------------------
@@ -227,7 +257,7 @@ private:
                                 [](T v, const Interval<T>& interval) { return v < interval.end; });
     }
 
-    std::vector<Interval<T>> intervals_;
+    Intervals intervals_;
     T covered_{};
 };
 

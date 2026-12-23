@@ -184,7 +184,7 @@ components listed in its "depends on" column. `core` depends on the standard lib
 
 | Component | Namespace | Contents | Depends on | External |
 |---|---|---|---|---|
-| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash) + crc32/crc32c (hardware-accelerated), containers (`Array`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `FixedBitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas (`std::pmr`), ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
+| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash), stable hash of names (`fnv1a_64`), crc32/crc32c (hardware-accelerated), containers (`Array`, `String`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `FixedBitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas and pools (`std::pmr`), `RangeAllocator`, ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
 | sys | `degitx::sys` | OS error capture, files (read/write, atomic replace), mapped files, dynamic libraries, env, standard paths (incl. Android/iOS sandboxes), CPU info/features, thread naming/affinity, CSPRNG, process info | core | — |
 | log | `degitx::log` | leveled, categorized logging, sinks (console, rotating file, logcat, os_log, OutputDebugString), optional async delivery | core, sys | — |
 | metrics | `degitx::metrics` | counters, gauges, histograms, registry with labels, Prometheus text and JSON snapshot | core, json | — |
@@ -302,19 +302,21 @@ using Status = Result<void>;
   it is measurably faster or smaller, does what `std` does not (an allocator that moves with the
   container, a promise not to allocate, the same behaviour on every platform), or makes the code of
   its users clearly simpler (ADR 0025). Each has a benchmark against the `std` alternative; a small
-  loss is acceptable when the header or an ADR says what it buys. Today: `Array`, ring buffers, I/O
-  buffers, and the ADR 0022 set (`HashMap`/`HashSet`, `SlotMap`, `BitSet`, `IntervalSet`,
-  `LruCache`, `ExpiringMap`).
+  loss is acceptable when the header or an ADR says what it buys. Today: `Array`, `String` (ADR
+  0028), ring buffers, I/O buffers, and the ADR 0022 set (`HashMap`/`HashSet`, `SlotMap`, `BitSet`,
+  `IntervalSet`, `LruCache`, `ExpiringMap`).
 - Arenas are `std::pmr::memory_resource` implementations (monotonic, with marker/rewind
   scopes), so they work with `std::pmr::vector` / `std::pmr::string` and the other `std::pmr`
   containers. They align the **address**, not the offset, and check size arithmetic for overflow.
   `MonotonicArena` grows by blocks from an upstream resource (or has a fixed capacity with
   `null_memory_resource`), rewinds to markers (`ArenaScope`) keeping its blocks for reuse, and
   poisons memory it is not handing out in AddressSanitizer builds, so use-after-rewind is caught.
+  `VirtualArena` (ADR 0028) does the same over one range of reserved address space, committed as it
+  grows: after its peak it asks the system for nothing. `BlockPool` hands out blocks of one size.
 - Allocators (ADR 0025) are a template parameter of the container, `std::allocator` by default, so
   they cost nothing where they are not used. `ResourceAllocator` binds a container to a
-  `memory_resource` at run time and moves with it. `Array`, `HashMap`, `HashSet` and the queues
-  take one. `RingBuffer` and the others do not take one yet.
+  `memory_resource` at run time and moves with it. `Array`, `String`, `HashMap`, `HashSet`,
+  `IntervalSet` and the queues take one. `RingBuffer` and the others do not take one yet.
 - A container with an allocator does not touch it without growth: after `reserve(n)`, holding up
   to n elements allocates nothing, however many come and go (ADR 0026 for hash tables). Such a container is not copied implicitly (`clone()`).
 - No macro changes the layout of a type: parts of one program may be built with different flags.
@@ -328,7 +330,8 @@ using Status = Result<void>;
 
 ### 6.4 Strings, text, time and randomness
 
-- UTF-8 `std::string` / `std::string_view`; no own string class. `char8_t` is not used in APIs.
+- UTF-8 `std::string` / `std::string_view`. `String` (ADR 0028) is for consumers that keep many short
+  strings or choose where they live; our own APIs return `std::string`. `char8_t` is not used.
 - Number parsing and formatting via `std::from_chars` / `std::to_chars` — never locale-dependent
   functions (`strtod`, `snprintf("%g")`, `iostream`). One exception, hidden in `parse_double`:
   libc++ before 20 (Apple, NDK r28) lacks `from_chars` for `double`, so there it uses `strtod_l`

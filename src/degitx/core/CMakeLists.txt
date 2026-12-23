@@ -7,6 +7,8 @@ degitx_add_component(core
         assert.cpp
         assert.hpp
         bit_set.hpp
+        block_pool.cpp
+        block_pool.hpp
         byte_io.hpp
         compiler.hpp
         cpu_relax.hpp
@@ -27,6 +29,7 @@ degitx_add_component(core
         expiring_map.hpp
         export.hpp
         fixed_bit_set.hpp
+        fnv.hpp
         function_ref.hpp
         hash.hpp
         hash_map.hpp
@@ -40,7 +43,9 @@ degitx_add_component(core
         parse.hpp
         platform.hpp
         platform/cpu_features.hpp
+        platform/virtual_memory.hpp
         random.hpp
+        range_allocator.hpp
         rate_meter.hpp
         resource_allocator.hpp
         result.cpp
@@ -50,6 +55,7 @@ degitx_add_component(core
         slot_map.hpp
         spsc_queue.hpp
         stopwatch.hpp
+        string.hpp
         strings.hpp
         time.cpp
         time.hpp
@@ -60,23 +66,29 @@ degitx_add_component(core
         utf8.hpp
         version.cpp
         version.hpp
+        virtual_arena.cpp
+        virtual_arena.hpp
         windowed_filter.hpp
     WINDOWS_SOURCES
         platform/cpu_features_windows.cpp
         platform/cpuid_x86.hpp
         platform/error_platform.hpp
         platform/error_windows.cpp
+        platform/virtual_memory_windows.cpp
     POSIX_SOURCES
         platform/error_platform.hpp
         platform/error_posix.cpp
         platform/strtod.hpp
         platform/strtod_posix.cpp
+        platform/virtual_memory_posix.cpp
     LINUX_SOURCES
         platform/cpu_features_linux.cpp
         platform/cpuid_x86.hpp
     APPLE_SOURCES
         platform/cpu_features_apple.cpp
         platform/cpuid_x86.hpp
+    PRIVATE_HEADERS
+        detail/poison.hpp
 )
 
 # <degitx/config.hpp> is generated into the build tree; it is installed beside the other headers.

@@ -1,7 +1,9 @@
 #include <degitx/core/interval_set.hpp>
 #include <degitx/core/random.hpp>
+#include <degitx/core/resource_allocator.hpp>
 
 #include <gtest/gtest.h>
+#include <support/counting_resource.hpp>
 
 #include <cstdint>
 #include <limits>
@@ -164,6 +166,37 @@ TEST(IntervalSetTest, MatchesABitmapUnderRandomOperations) {
         }
         ASSERT_EQ(missing, model_missing);
     }
+}
+
+TEST(IntervalSetTest, EraseFrontShortensOneInterval) {
+    Set set;
+    set.insert(10, 20);
+    set.insert(30, 40);
+    set.erase_front(set.begin(), 0);
+    EXPECT_EQ(set.covered(), 20U);
+    set.erase_front(set.begin() + 1, 4);
+    EXPECT_FALSE(set.intersects(30, 34));
+    EXPECT_TRUE(set.contains(34, 40));
+    set.erase_front(set.begin(), 10);
+    EXPECT_EQ(set.size(), 1U);
+    EXPECT_EQ(set.covered(), 6U);
+}
+
+TEST(IntervalSetTest, StaysOffTheHeapAfterReserve) {
+    test::CountingResource resource;
+    IntervalSet<std::uint32_t, ResourceAllocator<Interval<std::uint32_t>>> set(&resource);
+    set.reserve(50);
+    EXPECT_GE(set.capacity(), 50U);
+    const int allocations = resource.allocations;
+    for (int round = 0; round < 3; ++round) {
+        for (std::uint32_t i = 0; i < 50; ++i) {
+            set.insert(i * 10, i * 10 + 5);
+        }
+        EXPECT_EQ(set.size(), 50U);
+        set.clear();
+    }
+    EXPECT_EQ(resource.allocations, allocations);
+    EXPECT_EQ(set.get_allocator().resource(), &resource);
 }
 
 #if DEGITX_ASSERTS_ENABLED

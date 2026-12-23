@@ -29,6 +29,16 @@ Versions are `0.x` until the API settles; consumers pin commits.
     `std::string_view{buffer}` for the array.
 - `core`: `MpmcQueue` and `SpscQueue` take an allocator; `FixedBitSet<N>` (`fixed_bit_set.hpp`), the
   bit set with its size in the type.
+- `core`: strings, arenas and pools for the engine dx (ADR 0028).
+  - `String` / `BasicString<Alloc>` (`string.hpp`): 23 characters inside 24 bytes, an allocator.
+  - `VirtualArena` (`virtual_arena.hpp`): an arena over reserved address space.
+  - `BlockPool` (`block_pool.hpp`): blocks of one size as a `std::pmr::memory_resource`.
+  - `RangeAllocator` (`range_allocator.hpp`): ranges of something it never touches.
+  - `fnv1a_64` (`fnv.hpp`): a hash that may be stored.
+  - `arena_array`, `arena_array_for_overwrite`, `arena_create` for both arenas.
+  - `ArenaScope` is a template. Migration: `ArenaScope scope(arena)` is unchanged; where the type is
+    spelled without an initializer, write `ArenaScope<MonotonicArena>`.
+  - `IntervalSet` takes an allocator; `reserve`, `capacity`, `erase_front`.
 - `log`: lines have local time and colored categories.
   - Breaking: `LineFormat::time` is a `TimeFormat` (`none`, `local`, `local_offset`, `utc`), not a
     `bool`. Migration: `false` is `TimeFormat::none`, `true` is `TimeFormat::utc` for the lines as

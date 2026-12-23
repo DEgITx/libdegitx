@@ -48,7 +48,7 @@ admitted a container of our own only where it beats `std` in a benchmark. A seco
 8. **Growth moves and destroys in one pass** (`detail::relocate`; `memcpy` for trivially copyable
    types) when moving cannot throw. `SmallVector` moved all elements and then destroyed them.
 
-Measured on Windows x64 (MSVC 19.44, release, Intel Core Ultra 7 265KF, pinned to one logical CPU,
+Measured on Windows x64 (MSVC 19.44, release, Intel Core Ultra 7 265KF, pinned to one efficiency core,
 median of 5 runs, whole operation):
 
 | Benchmark | `std::vector` | `Array` |

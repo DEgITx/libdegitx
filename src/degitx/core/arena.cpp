@@ -1,16 +1,12 @@
 #include <degitx/core/arena.hpp>
 #include <degitx/core/assert.hpp>
-#include <degitx/core/compiler.hpp>
+#include <degitx/core/detail/poison.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <limits>
 #include <memory>
-
-#if DEGITX_ASAN_ENABLED
-#include <sanitizer/asan_interface.h>
-#endif
 
 namespace degitx {
 namespace {
@@ -23,24 +19,10 @@ constexpr std::size_t kBlockAlignment = alignof(std::max_align_t);
 constexpr std::size_t kMaxRequest = std::numeric_limits<std::size_t>::max() / 4;
 
 void poison(const std::byte* begin, const std::byte* end) noexcept {
-#if DEGITX_ASAN_ENABLED
-    if (begin != end) {
-        ASAN_POISON_MEMORY_REGION(begin, static_cast<std::size_t>(end - begin));
-    }
-#else
-    static_cast<void>(begin);
-    static_cast<void>(end);
-#endif
+    detail::poison(begin, static_cast<std::size_t>(end - begin));
 }
 
-void unpoison(const std::byte* begin, std::size_t size) noexcept {
-#if DEGITX_ASAN_ENABLED
-    ASAN_UNPOISON_MEMORY_REGION(begin, size);
-#else
-    static_cast<void>(begin);
-    static_cast<void>(size);
-#endif
-}
+using detail::unpoison;
 
 } // namespace
 

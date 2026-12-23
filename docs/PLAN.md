@@ -106,7 +106,7 @@ in core: `HashMap` / `HashSet` (open addressing, control-byte groups, heterogene
 **Stage 15 started** — the base layer of the engine dx: `Array` with an allocator in place of
 `SmallVector`, `ResourceAllocator` (ADR 0025); `HashMap` / `HashSet` with an allocator and a rebuild
 in place (ADR 0026); errors from literals without the heap, queues with an allocator, `FixedBitSet`
-(ADR 0027).
+(ADR 0027); `String`, `VirtualArena`, `BlockPool`, `RangeAllocator`, `fnv1a_64` (ADR 0028).
 Living document — update stage status as work lands.
 
 Stage numbers are referenced by `dxdemon/docs/PLAN.md` ("needs from common"); keep them
@@ -491,9 +491,10 @@ the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repos
 - **15c `Error` from a string literal** (code complete) — kept by pointer, no allocation;
   `StaticText`; ADR 0027.
 - **15d** (code complete) `MpmcQueue` and `SpscQueue` with an allocator, `FixedBitSet`; ADR 0027.
-- **15e** a string with a 22-byte inline buffer and an allocator.
-- **15f** `VirtualArena` over reserved address space, `PoolAllocator`, `PagedArray`, a range
-  allocator, hashes with their algorithm in the name (stable, for files).
+- **15e `String`** (code complete) — 23 characters inside its 24 bytes, an allocator, arguments may be
+  parts of the string; ADR 0028.
+- **15f** (code complete) `VirtualArena`, `BlockPool`, `RangeAllocator` over `IntervalSet`, `fnv1a_64`;
+  dx's array of pages and its 128-bit hash were not taken over; ADR 0028.
 - **15g**, when a second project needs them: crash handler, directory watch, running a program,
   service and autostart helpers (stage 11), work-stealing deque.
 
@@ -547,7 +548,7 @@ implements the corresponding primitive.
 | Assert | dx `assert` (pluggable handler, compile-checked in release), ii `assert` (lazy formatting) | dx: `UNREACHABLE` UB when the handler continues; ii: release `ASSERT` drops the expression (unused-variable warnings) |
 | SmallVector | ii `small_vector` | growth uses move instead of `move_if_noexcept`; leaks the new block if a move throws; no `capacity*2` overflow check; missing insert/erase |
 | Arenas | dx `linear_arena`, `virtual_arena`, `scratch_arena` | aligns the offset, not the address; no `offset + size` overflow check |
-| String | — (use `std::string`) | dx `String`: self-append use-after-free, `s = view_into_s` corruption |
+| String | dx `string` (stage 15e) | dx `String`: self-append use-after-free, `s = view_into_s` corruption |
 | HashMap | dx `hash_map` (only if `std` loses in benchmarks) | no heterogeneous lookup; rehash on `emplace` of an existing key |
 | MPMC queue | dx `concurrent_queue` (Vyukov) | trivially-copyable `T` only; shutdown not synchronized with users |
 | Ring buffer | dx `ring_buffer`, librats `ring_buffer` | dx: capacity-0 `pushBackOverwrite` UB; librats: objects left alive after pop, default-constructible `T` required |

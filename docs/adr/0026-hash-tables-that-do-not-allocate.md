@@ -40,7 +40,7 @@ understood before changing the lookup.
    not repeat ours is twice as fast as `std` with 1000 keys; `std` keeps an edge of 1 ns only with a
    dozen. `BM_IntLookupHitRandom` measures that now.
 
-Measured on Windows x64 (MSVC 19.44, `/O2`, Intel Core Ultra 7 265KF, pinned to one core, `uint64`
+Measured on Windows x64 (MSVC 19.44, `/O2`, Intel Core Ultra 7 265KF, pinned to one efficiency core, `uint64`
 keys and values unless noted).
 
 Lookup that hits, ns:

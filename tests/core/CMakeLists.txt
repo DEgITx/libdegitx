@@ -5,6 +5,7 @@ degitx_add_test(core
         ascii_test.cpp
         assert_test.cpp
         bit_set_test.cpp
+        block_pool_test.cpp
         byte_io_test.cpp
         compiler_test.cpp
         crc_test.cpp
@@ -14,6 +15,7 @@ degitx_add_test(core
         estimators_test.cpp
         expiring_map_test.cpp
         fixed_bit_set_test.cpp
+        fnv_test.cpp
         function_test.cpp
         hash_map_test.cpp
         hash_test.cpp
@@ -25,15 +27,18 @@ degitx_add_test(core
         platform_test.cpp
         queue_test.cpp
         random_test.cpp
+        range_allocator_test.cpp
         result_test.cpp
         ring_buffer_test.cpp
         scope_exit_test.cpp
         slot_map_test.cpp
         stopwatch_test.cpp
+        string_test.cpp
         strings_test.cpp
         time_test.cpp
         type_id_test.cpp
         utf16_test.cpp
         utf8_test.cpp
         version_test.cpp
+        virtual_arena_test.cpp
 )
