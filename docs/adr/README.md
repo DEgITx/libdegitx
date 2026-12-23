@@ -52,3 +52,4 @@ What becomes easier or harder; follow-up work.
 | [0027](0027-errors-from-literals.md) | Errors from literals without the heap, queues with an allocator, a fixed-size bit set | Accepted |
 | [0028](0028-strings-arenas-pools.md) | A string with room inside, an arena over address space, pools and ranges | Accepted |
 | [0029](0029-slot-map-as-a-fixed-pool.md) | SlotMap as a pool of a fixed size: one block, an allocator, insertion that never grows | Accepted |
+| [0030](0030-text-of-a-fixed-size.md) | FixedString: text of a fixed size that is cut and says so | Accepted |

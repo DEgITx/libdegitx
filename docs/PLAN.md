@@ -107,7 +107,7 @@ in core: `HashMap` / `HashSet` (open addressing, control-byte groups, heterogene
 `SmallVector`, `PmrAllocator` (ADR 0025); `HashMap` / `HashSet` with an allocator and a rebuild
 in place (ADR 0026); errors from literals without the heap, queues with an allocator, `FixedBitSet`
 (ADR 0027); `String`, `VirtualArena`, `BlockPool`, `OffsetAllocator`, `fnv1a_64` (ADR 0028);
-`SlotMap` as a pool of a fixed size (ADR 0029).
+`SlotMap` as a pool of a fixed size (ADR 0029); `FixedString` (ADR 0030).
 Living document — update stage status as work lands.
 
 Stage numbers are referenced by `dxdemon/docs/PLAN.md` ("needs from common"); keep them
@@ -498,6 +498,8 @@ the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repos
   dx's array of pages and its 128-bit hash were not taken over; ADR 0028.
 - **15h `SlotMap`** (code complete) — one block, an allocator, `try_emplace` that never grows, in place
   of dx's `HandlePool`; a key from `from_bits()` cannot match a free slot; ADR 0029.
+- **15i `FixedString`** (code complete) — text inside the object that is cut at a UTF-8 boundary and says
+  so, in place of dx's string builder over a stack buffer; ADR 0030.
 - **15g**, when a second project needs them: crash handler, directory watch, running a program,
   service and autostart helpers (stage 11), work-stealing deque.
 

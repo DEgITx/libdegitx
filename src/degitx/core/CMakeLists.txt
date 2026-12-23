@@ -19,6 +19,7 @@ degitx_add_component(core
         detail/hash_table.hpp
         detail/immortal.hpp
         detail/int128.hpp
+        detail/text.hpp
         detail/uninitialized.hpp
         encoding.cpp
         encoding.hpp
@@ -29,6 +30,7 @@ degitx_add_component(core
         expiring_map.hpp
         export.hpp
         fixed_bit_set.hpp
+        fixed_string.hpp
         fnv.hpp
         function_ref.hpp
         hash.hpp

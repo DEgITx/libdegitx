@@ -15,6 +15,7 @@ degitx_add_test(core
         estimators_test.cpp
         expiring_map_test.cpp
         fixed_bit_set_test.cpp
+        fixed_string_test.cpp
         fnv_test.cpp
         function_test.cpp
         hash_map_test.cpp

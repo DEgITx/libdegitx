@@ -1,6 +1,7 @@
 // String vs std::string: names (within 23 characters, beyond the 15 of std::string with MSVC and
 // GCC), paths (on the heap in both), a caption rewritten every frame, building text.
 
+#include <degitx/core/fixed_string.hpp>
 #include <degitx/core/string.hpp>
 
 #include <benchmark/benchmark.h>
@@ -122,8 +123,23 @@ void BM_StringCompare(benchmark::State& state) {
 void append_format(degitx::String& text, int frame, double ms) {
     text.append_format("frame {:>6} {:8.3f} ms", frame, ms);
 }
+template <std::size_t N>
+void append_format(degitx::FixedString<N>& text, int frame, double ms) {
+    text.append_format("frame {:>6} {:8.3f} ms", frame, ms);
+}
 void append_format(std::string& text, int frame, double ms) {
     std::format_to(std::back_inserter(text), "frame {:>6} {:8.3f} ms", frame, ms);
+}
+
+// A new caption each time, as with a local buffer; std::string of its own goes to the heap.
+template <class S>
+void BM_StringLocalCaption(benchmark::State& state) {
+    int frame = 0;
+    for (auto _ : state) {
+        S text;
+        append_format(text, ++frame, 1.89);
+        benchmark::DoNotOptimize(text.data());
+    }
 }
 
 template <class S>
@@ -153,5 +169,12 @@ BENCHMARK(BM_StringAppendWords<degitx::String>);
 BENCHMARK(BM_StringAppendWords<std::string>);
 BENCHMARK(BM_StringCaption<degitx::String>);
 BENCHMARK(BM_StringCaption<std::string>);
+BENCHMARK(BM_StringLocalCaption<degitx::FixedString<63>>);
+BENCHMARK(BM_StringLocalCaption<degitx::FixedString<511>>);
+BENCHMARK(BM_StringLocalCaption<degitx::String>);
+BENCHMARK(BM_StringLocalCaption<std::string>);
+BENCHMARK(BM_StringConstruct<degitx::FixedString<63>>)->Arg(12)->Arg(22)->Arg(60);
+BENCHMARK(BM_StringCopy<degitx::FixedString<63>>)->Arg(12)->Arg(22)->Arg(60);
+BENCHMARK(BM_StringAppendWords<degitx::FixedString<1023>>);
 
 } // namespace
