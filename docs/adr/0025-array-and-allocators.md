@@ -49,15 +49,16 @@ admitted a container of our own only where it beats `std` in a benchmark. A seco
    types) when moving cannot throw. `SmallVector` moved all elements and then destroyed them.
 
 Measured on Windows x64 (MSVC 19.44, release, Intel Core Ultra 7 265KF, pinned to one efficiency core,
-median of 5 runs, whole operation):
+whole operation, with the growth described below; the times of the large blocks, 100 000 elements and
+the matrices, vary by half from run to run with the state of the heap, for both types alike):
 
 | Benchmark | `std::vector` | `Array` |
 |---|---|---|
-| grow to 8 / 1000 / 100 000 `uint64` | 171 ns / 1.41 µs / 753 µs | 31 ns / 0.78 µs / 477 µs |
-| grow to 1000 64-byte matrices | 6.79 µs | 4.55 µs |
-| grow to 1000 `unique_ptr` | 3.23 µs | 1.80 µs |
-| refill 1000 `uint64` within capacity | 446 ns | 453 ns; from a resource 416 ns |
-| 16 `int` with N = 16 | 254 ns | 8.3 ns |
+| grow to 8 / 1000 / 100 000 `uint64` | 172 ns / 1.40 µs / 489 µs | 31 ns / 0.68 µs / 304 µs |
+| grow to 1000 64-byte matrices | 4.86 µs | 2.94 µs |
+| grow to 1000 `unique_ptr` | 3.24 µs | 1.47 µs |
+| refill 1000 `uint64` within capacity | 446 ns | 371 ns; from a resource 371 ns |
+| 16 `int` with N = 16 | 256 ns | 5.7 ns |
 
 GCC 14 (MinGW, -O2, best of 9, ns per element): 0.68 against 0.71 for 1000 `uint64`, 3.3 against
 3.2 for 100 000, 1.2 against 1.3 for `unique_ptr`. Growing past N = 16 to 1000 `int` went from 919
@@ -74,6 +75,33 @@ array, on a performance core: MSVC 0.89 to 0.69 ns (dx 0.72), GCC 0.68 to 0.42, 
 with dx's counting allocator behind a `memory_resource` 1.20 to 0.98 (dx 0.98). Vertices pushed from
 six places of a function: 1.16 to 0.75 (dx 0.75).
 
+**Growth without `this`.** Those two calls got the array itself at first. An array whose address
+goes to a function that is not inlined has to live in memory, and Clang then loads and stores the size
+for every element. The desktop CPU above hides that; an ARM core does not, least of all when size and
+capacity, loaded together, lie across a 16-byte boundary: 6.5 ns per element. The calls now get data,
+size and capacity by value. Android phone (Snapdragon 732G, NDK r30, arm64), whole operation:
+
+| Cortex-A76 (performance core) | `std::vector` | `Array` before | `Array` |
+|---|---|---|---|
+| grow to 8 / 1000 `uint64` | 182 ns / 1.55 µs | 57 ns / 6.52 µs | 48 ns / 1.47 µs |
+| grow to 100 000 `uint64` | 687 µs | 1198 µs | 675 µs |
+| grow to 1000 64-byte matrices | 4.8 µs | 6.8 µs | 4.8 µs |
+| grow to 1000 `unique_ptr` | 2.5 µs | 6.1 µs | 3.5 µs |
+| refill 1000 `uint64` within capacity | 882 ns | 2321 ns | 888 ns |
+| 16 `int` with N = 16 | 228 ns | 70 ns | 16 ns |
+
+On its efficiency core (Cortex-A55) growing to 1000 `uint64` went from 8.2 to 5.3 µs (`std::vector`
+4.5) and 16 `int` from 91 to 44 ns (892). In 32-bit code on the A76: 5.8 to 2.2 µs (1.9), and a
+refill 2.8 to 2.4 µs (1.5). JSON and bencode stayed within 2%.
+
+Each of the two functions works out the new capacity for itself. Returning it from the first and
+handing it to the second is less work, but it costs the caller registers, also where the array hardly
+ever grows: the bencode decoder was 6 to 14% slower on ARM that way.
+
+On Windows the times per `uint64` above did not change. Two loops got slower there: 16 `int` with
+N = 16 with clang-cl, 5.1 to 6.4 ns (`std::vector` 164), and a refill with MSVC on an efficiency
+core, 0.30 to 0.37 ns per element (0.45).
+
 ## Consequences
 - Consumers write `Array<T, N>` for `SmallVector<T, N>` and `clone()` where they copied. librats and
   dxdemon did not use `SmallVector`.
@@ -83,5 +111,7 @@ six places of a function: 1.16 to 0.75 (dx 0.75).
 - `reserve(n)` allocates exactly n, like `std::vector`: growing by `reserve(size() + k)` in a loop is
   quadratic. `append` grows geometrically.
 - Moving from an array takes its resource along, which must outlive the array it moved into.
+- On ARM, growing an array of `unique_ptr` takes 1.4 to 1.6 times as long as with `std::vector`: the
+  elements are moved and destroyed one by one, not copied as a block.
 - Next: an allocator for `HashMap` with a rebuild in place, then the queues (PLAN stage 15).
 

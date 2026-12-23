@@ -105,6 +105,25 @@ void BM_StringAppendWords(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 200);
 }
 
+// The same with words whose length the compiler does not know. Above it turns a copy into one or
+// two stores, which it does better for std::string (ADR 0028).
+template <class S>
+void BM_StringAppendViews(benchmark::State& state) {
+    std::vector<std::string> words;
+    for (std::size_t i = 0; i < 100; ++i) {
+        words.emplace_back(6 + ((i * 7) % 9), static_cast<char>('a' + (i % 26)));
+    }
+    S text;
+    for (auto _ : state) {
+        text.clear();
+        for (const std::string& word : words) {
+            text.append(std::string_view(word));
+        }
+        benchmark::DoNotOptimize(text.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 100);
+}
+
 // A name put together from short pieces and characters: stays inside a String.
 template <class S>
 void BM_StringParts(benchmark::State& state) {
@@ -185,6 +204,8 @@ DEGITX_STRING_BENCH(BM_StringPushBack);
 DEGITX_STRING_BENCH(BM_StringCompare);
 BENCHMARK(BM_StringAppendWords<degitx::String>);
 BENCHMARK(BM_StringAppendWords<std::string>);
+BENCHMARK(BM_StringAppendViews<degitx::String>);
+BENCHMARK(BM_StringAppendViews<std::string>);
 BENCHMARK(BM_StringParts<degitx::String>);
 BENCHMARK(BM_StringParts<std::string>);
 BENCHMARK(BM_StringCaption<degitx::String>);
@@ -196,5 +217,6 @@ BENCHMARK(BM_StringLocalCaption<std::string>);
 BENCHMARK(BM_StringConstruct<degitx::FixedString<63>>)->Arg(12)->Arg(22)->Arg(60);
 BENCHMARK(BM_StringCopy<degitx::FixedString<63>>)->Arg(12)->Arg(22)->Arg(60);
 BENCHMARK(BM_StringAppendWords<degitx::FixedString<1023>>);
+BENCHMARK(BM_StringAppendViews<degitx::FixedString<1023>>);
 
 } // namespace

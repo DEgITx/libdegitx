@@ -44,6 +44,20 @@ text is built in a new local object; words have 6 to 14 characters.
 `String` allocates here for all but the short texts, which is what the comparison is about: rewritten
 in place, a caption costs it 104 (ADR 0028).
 
+With `std::string` beside them, with other compilers and on ARM (`bench/core/string_bench.cpp`; the
+phone is that of ADR 0028), ns, `FixedString` / `String` / `std::string`:
+
+| | MSVC | clang-cl | Cortex-A76 | Cortex-A55 | A76, 32-bit code |
+|---|---|---|---|---|---|
+| caption with two numbers, N = 63 | 127 / 279 / 127 | 108 / 236 / 113 | 476 / 957 / 448 | 1470 / 3150 / 1550 | 655 / 1390 / 612 |
+| from a view, 22 characters, N = 63 | 1.8 / 1.7 / 22 | 1.2 / 1.4 / 21 | 6.8 / 6.9 / 8.8 | 27 / 20 / 29 | 9.8 / 12 / 57 |
+| copy, 60 characters, N = 63 | 1.4 / 22 / 21 | 0.8 / 22 / 21 | 3.3 / 48 / 43 | 14 / 189 / 183 | 13 / 67 / 60 |
+| append a word to a long text, N = 1023 | 1.4 / 1.5 / 2.3 | 1.1 / 1.5 / 2.3 | 4.2 / 7.3 / 9.0 | 15 / 24 / 25 | 5.9 / 5.8 / 12 |
+
+For a formatted caption `FixedString` is level with `std::string` (7% slower at most): the time is
+that of the formatting. `String` takes twice as long because it formats such a caption twice. What
+`FixedString` saves is the allocation, which shows where text is copied or put together.
+
 ## Consequences
 - Text that must stay whole does not belong here. Code that builds a URL or a request checks
   `truncated()`.

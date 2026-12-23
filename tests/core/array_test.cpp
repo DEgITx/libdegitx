@@ -269,6 +269,41 @@ TEST_F(ArrayTest, NothrowElementsGrowFromTheirOwnElements) {
     }
 }
 
+// Growth tells a block of the array's own from the inline storage by the capacity alone.
+TEST_F(ArrayTest, GrowthReturnsEveryBlock) {
+    CountingResource resource;
+    using Small = Array<int, 2, PmrAllocator<int>>;
+    const auto held = [](const Small& v) {
+        return v.is_inline() ? 0 : static_cast<std::ptrdiff_t>(v.capacity() * sizeof(int));
+    };
+    {
+        Small v(&resource);
+        for (int i = 0; i < 100; ++i) {
+            v.push_back(i);
+            ASSERT_EQ(resource.bytes, held(v)) << "after element " << i;
+        }
+        v.resize(3);
+        v.shrink_to_fit(); // the smallest block there is: one element more than fits inline
+        ASSERT_EQ(v.capacity(), 3U);
+        v.push_back(3);
+        EXPECT_EQ(resource.bytes, held(v));
+        EXPECT_EQ(values(v), (std::vector<int>{0, 1, 2, 3}));
+
+        v.resize(2);
+        v.shrink_to_fit();
+        EXPECT_TRUE(v.is_inline());
+        Small target(&resource);
+        target.reserve(3);
+        target = std::move(v); // inline elements in a block that was there already
+        EXPECT_FALSE(target.is_inline());
+        target.push_back(2);
+        target.push_back(3); // full: grows
+        EXPECT_EQ(resource.bytes, held(target));
+        EXPECT_EQ(values(target), (std::vector<int>{0, 1, 2, 3}));
+    }
+    EXPECT_EQ(resource.bytes, 0);
+}
+
 TEST_F(ArrayTest, FailedAllocationLeavesTheArgumentAlone) {
     std::pmr::memory_resource* const none = std::pmr::null_memory_resource();
     Array<std::unique_ptr<int>, 1, PmrAllocator<std::unique_ptr<int>>> owners(none);

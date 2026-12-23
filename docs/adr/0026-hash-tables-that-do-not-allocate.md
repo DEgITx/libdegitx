@@ -87,6 +87,23 @@ A rebuild at 3/4 of the slots, µs, through a new block and in place:
 | 12 288 | 89 / 87 | 209 / 89 |
 | 98 304 | 898 / 701 | 1543 / 744 |
 
+On ARM the table uses the NEON group of ADR 0022. Android phone (Snapdragon 732G, NDK r30, arm64),
+`uint64` keys and values, ns, `std::unordered_map` / `HashMap`:
+
+| | Cortex-A76 | Cortex-A55 |
+|---|---|---|
+| hit, random order, 14 keys | 12.4 / 7.0 | 32 / 31 |
+| hit, random order, 1000 keys | 14.8 / 7.4 | 35 / 32 |
+| hit, random order, 100 000 keys | 94 / 35 | 449 / 155 |
+| hit, each lookup waiting for the last, 1000 keys | 20.8 / 15.3 | 33 / 26 |
+| miss, 1000 keys | 24.0 / 5.4 | 47 / 25 |
+| replace a key, 768 keys | 140 / 63 | 392 / 151 |
+| replace a key, 12 288 keys | 188 / 64 | 530 / 186 |
+| replace a key, 30 000 keys | 227 / 41 | 913 / 242 |
+
+768 and 12 288 keys fill 3/4 of the slots, where rebuilds are most frequent. Through a new block, as
+before, a replacement there took 64 and 73 ns on the A76, 153 and 258 on the A55.
+
 ## Consequences
 - Breaking: `HashMap`, `HashSet`, `LruCache` and `ExpiringMap` are move-only.
 - `reserve(n)` with n between 25/32 and 7/8 of a power of two takes twice the memory it did.
@@ -106,7 +123,7 @@ A rebuild at 3/4 of the slots, µs, through a new block and in place:
   (100 to 800 elements above). Given the same slots ours is 19–28% faster (26.7 against 36.9 ns with
   100 elements, 29.2 against 36.0 with 800).
 - `LruCache` and `ExpiringMap` take no allocator yet: nobody needs it.
-- Not measured: ARM, where a rebuild in place uses the NEON group of ADR 0022. The path without
-  SSE2 passes the tests on x86.
+- On ARM ours is ahead of `std` in every row above, also with a dozen keys. The tests, with those for
+  the rebuild in place, pass on the phone in 64-bit and 32-bit code.
 - Replaces two parts of ADR 0022: the follow-up "a true in-place rehash" and the conclusion about
   small tables.

@@ -310,11 +310,16 @@ public:
             // The new element is built here, not in a function that gets references to the
             // arguments: they would have to live in memory, and MSVC then reads data, size and
             // capacity back after every element (a third of the time of filling an array).
+            // For the same reason the two calls get the members by value and not `this`: Clang
+            // keeps an array whose address leaves the function in memory, and a loop of push_back
+            // then took 6.5 ns per element on a Cortex-A76 in place of 1.5.
             if constexpr (std::is_nothrow_move_constructible_v<T> &&
                           std::is_nothrow_constructible_v<T, Args...>) {
-                T* const block = allocate_grown();
+                T* const block = allocate_grown(alloc_, size_, capacity_);
                 T* const added = std::construct_at(block + size_, std::forward<Args>(args)...);
-                move_into_grown(block);
+                capacity_ = move_into_grown(alloc_, data_, size_, capacity_, block);
+                data_ = block;
+                ++size_;
                 return *added;
             } else {
                 return grow_and_emplace(size_, std::forward<Args>(args)...);
@@ -547,12 +552,16 @@ private:
 
     // Capacity for `extra` more elements: geometric growth, never below what is required.
     [[nodiscard]] size_type next_capacity(size_type extra) const {
-        DEGITX_CHECK_MSG(extra <= max_size() - size_, "Array: size overflow");
-        const size_type required = size_ + extra;
-        if (capacity_ == 0) {
+        return next_capacity(size_, capacity_, extra);
+    }
+    [[nodiscard]] static size_type next_capacity(size_type size, size_type capacity,
+                                                 size_type extra) {
+        DEGITX_CHECK_MSG(extra <= max_size() - size, "Array: size overflow");
+        const size_type required = size + extra;
+        if (capacity == 0) {
             return (std::max)(required, kFirstCapacity);
         }
-        const size_type doubled = capacity_ > max_size() / 2 ? max_size() : capacity_ * 2;
+        const size_type doubled = capacity > max_size() / 2 ? max_size() : capacity * 2;
         return (std::max)(required, doubled);
     }
 
@@ -616,19 +625,24 @@ private:
         capacity_ = std::exchange(other.capacity_, N);
     }
 
-    // The two halves of growing by one element that the caller builds in between, at index size_
+    // The two halves of growing by one element that the caller builds in between, at index `size`
     // of the new block, before the old elements move: its arguments may refer to them. Nothing may
-    // throw after the allocation.
-    [[nodiscard]] DEGITX_NOINLINE T* allocate_grown() {
-        return AllocTraits::allocate(alloc_, next_capacity(1));
+    // throw after the allocation. Both take the members of the array by value (see emplace_back),
+    // and each works out the new capacity: handing it from one to the other through the caller
+    // costs registers there, 10% of the time of the bencode decoder on ARM.
+    [[nodiscard]] DEGITX_NOINLINE static T* allocate_grown(Alloc alloc, size_type size,
+                                                           size_type capacity) {
+        return AllocTraits::allocate(alloc, next_capacity(size, capacity, 1));
     }
-    DEGITX_NOINLINE void move_into_grown(T* block) noexcept {
-        const size_type new_capacity = next_capacity(1); // what allocate_grown() asked for
-        detail::relocate(data_, data_ + size_, block);
-        release_heap();
-        data_ = block;
-        capacity_ = new_capacity;
-        ++size_;
+    // Returns the capacity of `block`.
+    [[nodiscard]] DEGITX_NOINLINE static size_type
+    move_into_grown(Alloc alloc, T* data, size_type size, size_type capacity, T* block) noexcept {
+        const size_type new_capacity = next_capacity(size, capacity, 1);
+        detail::relocate(data, data + size, block);
+        if (capacity > N) { // a block of its own is always larger than the inline storage
+            AllocTraits::deallocate(alloc, data, capacity);
+        }
+        return new_capacity;
     }
 
     // The same for elements that may throw, and for emplace() in the middle. The new element is

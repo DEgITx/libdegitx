@@ -65,6 +65,26 @@ Windows x64, MSVC 19.44, `/O2`, Intel Core Ultra 7 265KF, **pinned to a performa
 The 60 characters of dx include its counters of tagged memory; `String` with the same allocator
 takes 57 to 59.
 
+The same operations with other compilers and on ARM (`bench/core/string_bench.cpp`), ns,
+`String` / `std::string`. The phone has a Snapdragon 732G; its code is built with NDK r30 and libc++,
+whose `std::string` has 22 characters inside, or 10 in 32-bit code.
+
+| | MSVC | clang-cl | Cortex-A76 | Cortex-A55 | A76, 32-bit code |
+|---|---|---|---|---|---|
+| from a view, 12 characters | 1.3 / 3.4 | 1.1 / 2.4 | 7.0 / 7.4 | 19 / 26 | 12 / 35 |
+| from a view, 22 | 1.7 / 22 | 1.4 / 21 | 6.9 / 8.8 | 20 / 29 | 12 / 57 |
+| from a view, 60 | 22 / 22 | 22 / 21 | 49 / 42 | 190 / 176 | 70 / 59 |
+| copy, 22 | 0.9 / 21 | 0.8 / 20 | 6.5 / 3.5 | 12 / 12 | 8.7 / 58 |
+| move, 22 | 1.5 / 1.9 | 0.8 / 1.4 | 6.0 / 3.4 | 19 / 16 | 8.8 / 3.8 |
+| assign into memory it has, 22 | 1.8 / 1.6 | 1.8 / 1.1 | 7.5 / 9.7 | 29 / 41 | 10 / 21 |
+| append a word to a long text | 1.5 / 2.3 | 1.5 / 2.3 | 7.3 / 9.0 | 24 / 25 | 5.8 / 12 |
+| append a literal to a long text | 0.8 / 0.4 | 0.4 / 0.4 | 5.9 / 4.1 | 20 / 11 | 3.9 / 6.2 |
+| `push_back`, per character of 12 | 0.7 / 4.7 | 0.8 / 0.4 | 5.1 / 2.7 | 5.8 / 7.4 | 3.5 / 7.0 |
+| short pieces and characters, each | 1.2 / 4.3 | 1.1 / 1.4 | 5.5 / 7.0 | 13 / 20 | 6.4 / 18 |
+| `==`, 22 | 1.7 / 1.3 | 1.4 / 1.4 | 3.8 / 4.0 | 14 / 15 | 6.9 / 6.4 |
+| a caption formatted in place | 124 / 105 | 107 / 93 | 481 / 405 | 1480 / 1330 | 664 / 567 |
+| a caption formatted into a new string | 279 / 127 | 236 / 113 | 957 / 448 | 3150 / 1550 | 1390 / 612 |
+
 | | dx | ours | `std` |
 |---|---|---|---|
 | arena, one allocation | 1.5 | 1.4, through `memory_resource` 1.4 | |
@@ -93,6 +113,15 @@ replacing a key 33 / 17 at 14 and 30 / 36 at 400; an error climbing three levels
 after). Measure on both kinds.
 
 ## Consequences
+- What `String` gains in speed over `std::string` comes mostly from the names of 16 to 23 characters
+  that MSVC and GCC put on the heap. In 64-bit code with libc++ (Android, Apple) those are inside
+  `std::string` too, and what is left is the same size and behaviour everywhere and the allocator. On
+  the A76 it is slower at copying, moving and `push_back`, and faster at assigning and appending.
+- Appending a word is faster than with `std::string`, but not when the compiler knows its length: it
+  then turns the copy into one or two stores, and MSVC does so twice as well for its own string.
+- Text formatted into a new `String` that does not fit inside is formatted twice, once to find out
+  and once into the block: twice the time of `std::string`. Use `reserve()` first, or a
+  `FixedString` (ADR 0030).
 - Amends "no own string class" of ARCHITECTURE 6.4.
 - Slower than dx: comparing short strings (0.5 ns), ranges among a hundred (7 ns).
 - On an efficiency core, copying or making a short string in the same place on the stack over and
