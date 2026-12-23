@@ -71,7 +71,7 @@ are regression tests.
   - Together these took a hit in a 1000-key table from 3.40 to 2.60 ns and a miss from 3.10 to
     2.12 ns. In a 1 000 000-key table a hit went from 32.4 to 23.5 ns and a miss from 3.29 to
     2.30 ns, and string lookups got 5–13% faster.
-- **`SlotMap<T, Tag>`** (`slot_map.hpp`):
+- **`SlotMap<T, Tag>`** (`slot_map.hpp`; allocator, one block and `try_emplace` since ADR 0029):
   - Keys are `SlotKey<Tag>`: a 32-bit index and a 32-bit generation, 8 bytes, and
     `to_bits()`/`from_bits()` for C APIs.
   - Odd generations are live, even ones are free, and 0 is never live, so a null key matches

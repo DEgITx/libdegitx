@@ -84,6 +84,41 @@ void BM_SlotMapChurn(benchmark::State& state) {
 }
 BENCHMARK(BM_SlotMapChurn);
 
+// Growing from nothing, as a table of connections does while a server fills up.
+void BM_SlotMapGrow(benchmark::State& state) {
+    for (auto _ : state) {
+        degitx::SlotMap<Connection> map;
+        for (int i = 0; i < state.range(0); ++i) {
+            benchmark::DoNotOptimize(map.emplace());
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * state.range(0));
+}
+BENCHMARK(BM_SlotMapGrow)->Arg(10)->Arg(10000);
+
+// Every live object, with a quarter of the slots free.
+void BM_SlotMapIterate(benchmark::State& state) {
+    degitx::SlotMap<Connection> map;
+    std::vector<degitx::SlotMap<Connection>::Key> keys;
+    for (int i = 0; i < 1000; ++i) {
+        keys.push_back(map.emplace());
+    }
+    degitx::Xoshiro256PlusPlus rng(1);
+    std::shuffle(keys.begin(), keys.end(), rng);
+    for (std::size_t i = 0; i < 250; ++i) {
+        map.erase(keys[i]);
+    }
+    for (auto _ : state) {
+        std::uint64_t sum = 0;
+        for (const Connection& connection : map) {
+            sum += connection.bytes + 1;
+        }
+        benchmark::DoNotOptimize(sum);
+    }
+    state.SetItemsProcessed(state.iterations() * 750);
+}
+BENCHMARK(BM_SlotMapIterate);
+
 void BM_IdMapChurn(benchmark::State& state) {
     std::unordered_map<std::uint64_t, Connection, degitx::Hash<std::uint64_t>> map;
     std::vector<std::uint64_t> live;

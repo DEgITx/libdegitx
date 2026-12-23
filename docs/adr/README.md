@@ -51,3 +51,4 @@ What becomes easier or harder; follow-up work.
 | [0026](0026-hash-tables-that-do-not-allocate.md) | Hash tables that stop allocating: rebuild in place, an allocator, no implicit copies | Accepted |
 | [0027](0027-errors-from-literals.md) | Errors from literals without the heap, queues with an allocator, a fixed-size bit set | Accepted |
 | [0028](0028-strings-arenas-pools.md) | A string with room inside, an arena over address space, pools and ranges | Accepted |
+| [0029](0029-slot-map-as-a-fixed-pool.md) | SlotMap as a pool of a fixed size: one block, an allocator, insertion that never grows | Accepted |

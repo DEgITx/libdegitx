@@ -316,9 +316,11 @@ using Status = Result<void>;
 - Allocators (ADR 0025) are a template parameter of the container, `std::allocator` by default, so
   they cost nothing where they are not used. `PmrAllocator` binds a container to a
   `memory_resource` at run time and moves with it. `Array`, `String`, `HashMap`, `HashSet`,
-  `IntervalSet` and the queues take one. `RingBuffer` and the others do not take one yet.
+  `IntervalSet`, `SlotMap` and the queues take one. `RingBuffer` and the others do not take one yet.
 - A container with an allocator does not touch it without growth: after `reserve(n)`, holding up
-  to n elements allocates nothing, however many come and go (ADR 0026 for hash tables). Such a container is not copied implicitly (`clone()`).
+  to n elements allocates nothing, however many come and go (ADR 0026 for hash tables). Such a container is not copied
+  implicitly (`clone()`). `SlotMap::try_emplace` never grows at all: a pool of a fixed size with
+  stable addresses (ADR 0029).
 - No macro changes the layout of a type: parts of one program may be built with different flags.
 - Container element types may throw from constructors and copies (strong guarantee on growth,
   `move_if_noexcept` semantics); destructors must not throw. Our own code still never throws.

@@ -1,11 +1,14 @@
 #include <degitx/core/hash_map.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/random.hpp>
 #include <degitx/core/slot_map.hpp>
 
 #include <gtest/gtest.h>
+#include <support/counting_resource.hpp>
 #include <support/tracked.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -29,8 +32,18 @@ struct SlotMapTestAccess {
 
 namespace {
 
+using test::CountingResource;
 using test::ThrowingMoveTracked;
 using test::Tracked;
+
+template <class T>
+using PmrSlotMap = SlotMap<T, T, PmrAllocator<T>>;
+
+static_assert(sizeof(SlotMap<int>) == 2 * sizeof(void*) + 4 * sizeof(std::uint32_t));
+static_assert(!std::is_copy_constructible_v<SlotMap<int>>); // clone() copies
+static_assert(!std::is_copy_assignable_v<SlotMap<int>>);
+static_assert(std::is_nothrow_move_constructible_v<SlotMap<ThrowingMoveTracked>>);
+static_assert(std::is_nothrow_move_assignable_v<SlotMap<ThrowingMoveTracked>>);
 
 class SlotMapTest : public ::testing::Test {
 protected:
@@ -135,12 +148,12 @@ TEST_F(SlotMapTest, EraseIfTakeAndClear) {
     EXPECT_EQ(*map[d], 4);
 }
 
-TEST_F(SlotMapTest, CopyKeepsKeysMoveTransfers) {
+TEST_F(SlotMapTest, CloneKeepsKeysMoveTransfers) {
     SlotMap<Tracked> map;
     const auto a = map.emplace(1);
     const auto b = map.emplace(2);
     map.erase(a);
-    const SlotMap<Tracked> copy = map;
+    const SlotMap<Tracked> copy = map.clone();
     EXPECT_EQ(copy.size(), 1U);
     EXPECT_EQ(copy[b].value(), 2);
     EXPECT_FALSE(copy.contains(a));
@@ -150,10 +163,10 @@ TEST_F(SlotMapTest, CopyKeepsKeysMoveTransfers) {
     const auto c = map.emplace(3);
     EXPECT_EQ(map[c].value(), 3);
     SlotMap<Tracked> assigned;
-    assigned = copy;
+    assigned = copy.clone();
     EXPECT_EQ(assigned[b].value(), 2);
     // The copy has room for a slot of its own after its free slots.
-    SlotMap<Tracked> copy2 = copy;
+    SlotMap<Tracked> copy2 = copy.clone();
     const auto d = copy2.emplace(4);
     const auto e = copy2.emplace(5);
     EXPECT_EQ(copy2[d].value(), 4);
@@ -243,6 +256,208 @@ TEST_F(SlotMapTest, StaleKeysAreDistinctFromLiveOnes) {
     for (const auto key : stale) {
         ASSERT_FALSE(map.contains(key));
     }
+}
+
+TEST_F(SlotMapTest, KeyWithTheGenerationOfAFreeSlotMatchesNothing) {
+    // No map hands out such a key, but from_bits() takes any number.
+    SlotMap<Tracked> map;
+    const auto key = map.emplace(1);
+    map.erase(key);
+    const auto forged =
+        SlotMap<Tracked>::Key::from_bits((std::uint64_t{key.generation() + 1} << 32) | key.index());
+    EXPECT_TRUE(forged.is_null());
+    EXPECT_FALSE(map.contains(forged));
+    EXPECT_EQ(map.get(forged), nullptr);
+    EXPECT_FALSE(map.erase(forged)); // would destroy the object a second time
+    EXPECT_FALSE(map.take(forged).has_value());
+}
+
+TEST_F(SlotMapTest, TryEmplaceNeverGrows) {
+    SlotMap<std::unique_ptr<int>> none;
+    EXPECT_TRUE(none.try_emplace().is_null()); // no block at all
+    EXPECT_EQ(none.capacity(), 0U);
+
+    SlotMap<std::unique_ptr<int>> map(3);
+    ASSERT_EQ(map.capacity(), 3U); // exactly
+    const auto a = map.try_emplace(std::make_unique<int>(1));
+    const auto b = map.try_emplace(std::make_unique<int>(2));
+    const auto c = map.try_emplace(std::make_unique<int>(3));
+    EXPECT_EQ(*map[a] + *map[b] + *map[c], 6);
+    auto extra = std::make_unique<int>(4);
+    EXPECT_TRUE(map.try_emplace(std::move(extra)).is_null());
+    ASSERT_NE(extra, nullptr); // NOLINT(bugprone-use-after-move): a full map leaves it alone
+    EXPECT_EQ(map.size(), 3U);
+    EXPECT_EQ(map.capacity(), 3U);
+    map.erase(b);
+    const auto d = map.try_emplace(std::move(extra));
+    ASSERT_FALSE(d.is_null());
+    EXPECT_EQ(d.index(), b.index());
+    EXPECT_FALSE(map.contains(b));
+    EXPECT_EQ(*map[d], 4);
+    EXPECT_TRUE(map.try_emplace().is_null());
+    EXPECT_FALSE(map.emplace().is_null()); // emplace() does grow
+    EXPECT_EQ(*map[a], 1);
+}
+
+TEST_F(SlotMapTest, APoolOfFixedSizeNeitherAllocatesNorMoves) {
+    constexpr std::size_t kCapacity = 50;
+    CountingResource resource;
+    {
+        PmrSlotMap<Tracked> map(kCapacity, &resource);
+        EXPECT_EQ(resource.allocations, 1);
+        std::unordered_map<std::uint64_t, std::pair<int, const Tracked*>> model;
+        Xoshiro256PlusPlus rng(5);
+        int full = 0;
+        for (int step = 0; step < 20000; ++step) {
+            if (model.empty() || bernoulli(rng, 0.52)) {
+                const auto key = map.try_emplace(step);
+                ASSERT_EQ(key.is_null(), model.size() == kCapacity);
+                if (key.is_null()) {
+                    ++full;
+                } else {
+                    model[key.to_bits()] = {step, map.get(key)};
+                }
+            } else {
+                auto it = model.begin();
+                std::advance(it, static_cast<std::ptrdiff_t>(uniform_below(rng, model.size())));
+                const auto key = PmrSlotMap<Tracked>::Key::from_bits(it->first);
+                ASSERT_EQ(map.get(key), it->second.second); // where it was created
+                ASSERT_EQ(map[key].value(), it->second.first);
+                ASSERT_TRUE(map.erase(key));
+                model.erase(it);
+            }
+            ASSERT_EQ(map.size(), model.size());
+        }
+        EXPECT_GT(full, 100);
+        EXPECT_EQ(resource.allocations, 1);
+        EXPECT_EQ(Tracked::counters.moved + Tracked::counters.copied, 0);
+    }
+    EXPECT_EQ(resource.bytes, 0);
+}
+
+TEST_F(SlotMapTest, OneAllocationPerBlockThatTravelsWithTheMap) {
+    CountingResource first;
+    CountingResource second;
+    {
+        PmrSlotMap<Tracked> map(&first);
+        EXPECT_EQ(first.allocations, 0);
+        const auto a = map.emplace(1); // 8 slots
+        EXPECT_EQ(first.allocations, 1);
+        for (int i = 0; i < 8; ++i) {
+            map.emplace(i); // the last one needs 16
+        }
+        EXPECT_EQ(first.allocations, 2);
+
+        PmrSlotMap<Tracked> other(&second);
+        other.emplace(7);
+        const int moved = Tracked::counters.moved;
+        other = std::move(map); // from another resource: by pointer all the same
+        EXPECT_EQ(Tracked::counters.moved, moved);
+        EXPECT_EQ(second.bytes, 0);
+        EXPECT_EQ(first.allocations, 2);
+        EXPECT_EQ(other.get_allocator().resource(), &first);
+        EXPECT_EQ(other[a].value(), 1);
+
+        const PmrSlotMap<Tracked> copy = other.clone(&second);
+        EXPECT_EQ(first.allocations, 2);
+        EXPECT_EQ(second.allocations, 2);
+        EXPECT_EQ(copy.capacity(), other.capacity());
+        EXPECT_EQ(copy[a].value(), 1);
+        EXPECT_EQ(copy.size(), 9U);
+        EXPECT_TRUE(PmrSlotMap<Tracked>(&second).clone().empty());
+        EXPECT_EQ(second.allocations, 2); // nothing to copy, nothing to allocate
+    }
+    EXPECT_EQ(first.bytes, 0);
+    EXPECT_EQ(second.bytes, 0);
+}
+
+template <class T>
+void grows_from_every_size() {
+    // Behind objects of any size and number the generations have to be aligned, and the objects
+    // themselves in the block (UBSan and ASan look at the rest).
+    for (std::size_t count = 1; count < 20; ++count) {
+        SlotMap<T> map(count);
+        std::vector<typename SlotMap<T>::Key> keys;
+        for (std::size_t i = 0; i < 3 * count; ++i) {
+            keys.push_back(map.emplace(T{static_cast<char>(i)}));
+        }
+        const SlotMap<T> copy = map.clone();
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            ASSERT_EQ(map[keys[i]].value, static_cast<char>(i));
+            ASSERT_EQ(copy[keys[i]].value, static_cast<char>(i));
+            ASSERT_EQ(reinterpret_cast<std::uintptr_t>(map.get(keys[i])) % alignof(T), 0U);
+        }
+    }
+}
+
+TEST_F(SlotMapTest, ObjectsOfAnySizeAndAlignment) {
+    struct Small {
+        char value;
+    };
+    struct Odd {
+        char value;
+        char rest[6] = {};
+    };
+    struct alignas(64) Wide {
+        char value;
+        char rest[63] = {}; // spelled out: MSVC warns about padding
+    };
+    grows_from_every_size<Small>();
+    grows_from_every_size<Odd>();
+    grows_from_every_size<Wide>();
+}
+
+TEST_F(SlotMapTest, GrowthKeepsFreeSlotsAndTheirOrder) {
+    SlotMap<Tracked> map;
+    std::vector<SlotMap<Tracked>::Key> keys;
+    for (int i = 0; i < 8; ++i) {
+        keys.push_back(map.emplace(i));
+    }
+    map.erase(keys[2]);
+    map.erase(keys[5]);
+    map.reserve(100); // moves the objects around the holes
+    EXPECT_EQ(map.capacity(), 100U);
+    EXPECT_EQ(Tracked::counters.alive, 6);
+    EXPECT_EQ(map[keys[7]].value(), 7);
+    EXPECT_FALSE(map.contains(keys[2]));
+    EXPECT_EQ(map.emplace(50).index(), keys[5].index()); // last freed first
+    EXPECT_EQ(map.emplace(20).index(), keys[2].index());
+    EXPECT_EQ(map.emplace(80).index(), 8U);
+}
+
+TEST_F(SlotMapTest, CloneIsExceptionSafe) {
+    CountingResource resource;
+    {
+        PmrSlotMap<ThrowingMoveTracked> map(&resource);
+        const auto first = map.emplace(0);
+        for (int i = 1; i < 8; ++i) {
+            map.emplace(i);
+        }
+        map.erase(first);
+        const std::ptrdiff_t bytes = resource.bytes;
+        ThrowingMoveTracked::counters.throw_after = 3;
+        EXPECT_THROW(static_cast<void>(map.clone()), std::runtime_error);
+        ThrowingMoveTracked::counters.throw_after = -1;
+        EXPECT_EQ(resource.bytes, bytes);
+        EXPECT_EQ(ThrowingMoveTracked::counters.alive, 7);
+        EXPECT_EQ(map.clone().size(), 7U);
+    }
+    EXPECT_EQ(resource.bytes, 0);
+}
+
+TEST_F(SlotMapTest, AThrowingConstructorChangesNothing) {
+    SlotMap<ThrowingMoveTracked> map(2);
+    const auto a = map.emplace(1);
+    const auto b = map.emplace(2);
+    map.erase(a);
+    const ThrowingMoveTracked value(3);
+    ThrowingMoveTracked::counters.throw_after = 0;
+    EXPECT_THROW(map.insert(value), std::runtime_error); // into a free slot
+    ThrowingMoveTracked::counters.throw_after = -1;
+    EXPECT_EQ(map.size(), 1U);
+    const auto c = map.insert(value);
+    EXPECT_EQ(c.index(), a.index());
+    EXPECT_EQ(map[b].value() + map[c].value(), 5);
 }
 
 TEST_F(SlotMapTest, KeysOfDifferentTagsAreDifferentTypes) {

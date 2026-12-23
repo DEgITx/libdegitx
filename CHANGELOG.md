@@ -39,6 +39,13 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - `ArenaScope` is a template. Migration: `ArenaScope scope(arena)` is unchanged; where the type is
     spelled without an initializer, write `ArenaScope<MonotonicArena>`.
   - `IntervalSet` takes an allocator; `reserve`, `capacity`, `erase_front`.
+- `core`: `SlotMap` can be a pool of a fixed size (ADR 0029).
+  - `try_emplace`: a null key instead of growth when every slot is in use.
+  - An allocator parameter, `get_allocator`, a constructor that takes the capacity; one allocation
+    instead of three.
+  - Breaking: it is not copied implicitly. Migration: `b = a.clone()`.
+  - Fixed: a key made by `SlotKey::from_bits()` from a number with an even generation matched a free
+    slot and gave access to a destroyed object. Such a number gives the null key now.
 - `log`: lines have local time and colored categories.
   - Breaking: `LineFormat::time` is a `TimeFormat` (`none`, `local`, `local_offset`, `utc`), not a
     `bool`. Migration: `false` is `TimeFormat::none`, `true` is `TimeFormat::utc` for the lines as

@@ -106,7 +106,8 @@ in core: `HashMap` / `HashSet` (open addressing, control-byte groups, heterogene
 **Stage 15 started** — the base layer of the engine dx: `Array` with an allocator in place of
 `SmallVector`, `PmrAllocator` (ADR 0025); `HashMap` / `HashSet` with an allocator and a rebuild
 in place (ADR 0026); errors from literals without the heap, queues with an allocator, `FixedBitSet`
-(ADR 0027); `String`, `VirtualArena`, `BlockPool`, `OffsetAllocator`, `fnv1a_64` (ADR 0028).
+(ADR 0027); `String`, `VirtualArena`, `BlockPool`, `OffsetAllocator`, `fnv1a_64` (ADR 0028);
+`SlotMap` as a pool of a fixed size (ADR 0029).
 Living document — update stage status as work lands.
 
 Stage numbers are referenced by `dxdemon/docs/PLAN.md` ("needs from common"); keep them
@@ -495,6 +496,8 @@ the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repos
   parts of the string; ADR 0028.
 - **15f** (code complete) `VirtualArena`, `BlockPool`, `OffsetAllocator` over `IntervalSet`, `fnv1a_64`;
   dx's array of pages and its 128-bit hash were not taken over; ADR 0028.
+- **15h `SlotMap`** (code complete) — one block, an allocator, `try_emplace` that never grows, in place
+  of dx's `HandlePool`; a key from `from_bits()` cannot match a free slot; ADR 0029.
 - **15g**, when a second project needs them: crash handler, directory watch, running a program,
   service and autostart helpers (stage 11), work-stealing deque.
 
@@ -602,7 +605,7 @@ Source: L = librats, ii, dx, "new" = written from scratch. Reference code is alw
 | `random.hpp` | `Xoshiro256PlusPlus`, `SplitMix64`, `RandomGenerator64`, `uniform_below`, `uniform_int`, `uniform_double`, `bernoulli`, `shuffle`, `fill_random` | dx (PCG32), new; ADR 0003 |
 | `stopwatch.hpp` | `Stopwatch`, `BasicStopwatch<Clock>` (testable clock) | ii |
 | `hash_map.hpp`, `hash_set.hpp` | `HashMap<K, V>`, `HashSet<K>`, `erase_if` (stage 14) | dx `hash_map`, new; ADR 0022 |
-| `slot_map.hpp` | `SlotMap<T, Tag>`, `SlotKey<Tag>` (stage 14) | dx `rhi/handle` |
+| `slot_map.hpp` | `SlotMap<T, Tag, Alloc>`, `SlotKey<Tag>` (stages 14, 15) | dx `rhi/handle`; ADR 0029 |
 | `bit_set.hpp` | `BitSet`, `BitOrder` (stage 14) | dx `bit_set`, L `bitfield` |
 | `interval_set.hpp` | `IntervalSet<T>`, `Interval<T>` (stage 14) | L `RangeSet` |
 | `type_id.hpp` | `TypeId`, `type_name<T>()`, `type_id<T>()` (stage 14) | dx `reflect/type_id` |
