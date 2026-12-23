@@ -87,6 +87,32 @@ TEST(ExpiringMapTest, RefreshingKeepsTheHeapBounded) {
     EXPECT_TRUE(map.empty());
 }
 
+// Most keys start in two groups of the table, so its rebuilds in place displace elements.
+struct SkewedHash {
+    using is_avalanching = void;
+    std::size_t operator()(std::uint64_t key) const noexcept {
+        const std::uint64_t group = key % 8 < 3 ? 5 + (key % 2) : (key >> 3U) % 8;
+        return static_cast<std::size_t>((group << 7U) | ((key >> 6U) & 0x7fU));
+    }
+};
+
+// The deadline has to be filed under the key just inserted, wherever a rebuild of the table puts
+// the entry: under another key, the entry would never expire.
+TEST(ExpiringMapTest, EveryEntryExpiresUnderChurn) {
+    ExpiringMap<std::uint64_t, std::uint64_t, std::uint64_t, SkewedHash> map;
+    Xoshiro256PlusPlus rng(31);
+    constexpr std::uint64_t kLifetime = 99;
+    std::uint64_t now = 0;
+    for (; now < 50000; ++now) {
+        map.expire(now);
+        const std::uint64_t key = rng();
+        ASSERT_EQ(map.insert_or_assign(key, key, now + kLifetime), key) << now;
+        ASSERT_LE(map.size(), kLifetime) << now;
+    }
+    map.expire(now + kLifetime);
+    EXPECT_TRUE(map.empty());
+}
+
 TEST(ExpiringMapTest, MatchesAModelUnderRandomOperations) {
     ExpiringMap<int, int, std::uint64_t> map; // integer time works too
     std::unordered_map<int, std::pair<int, std::uint64_t>> model;

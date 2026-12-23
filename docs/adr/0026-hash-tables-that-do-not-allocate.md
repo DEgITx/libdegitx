@@ -25,6 +25,12 @@ understood before changing the lookup.
    - The new element is built first, in the empty slot its probe found, because its arguments may
      refer to elements that are about to move. The table is one slot over its limit for that moment;
      an eighth of the slots is empty, so lookups still end.
+   - An insert returns its element, so the rebuild follows it through both ends of every exchange.
+     It is not enough to follow it from the slot it leaves. The group of the new element was never
+     full, and it is tempting to conclude that nothing can move into it; but an element that loses
+     its place in a full group goes on to groups it never probed before, and that can be this one.
+     The first version assumed otherwise and now and then returned another element, so that
+     `map[key] = value` wrote to the wrong key.
    - A rebuild in place cannot be undone, so it needs noexcept moves and a noexcept hasher. Other
      element types keep the rebuild through a new block and the strong guarantee.
 2. **`reserve(n)` is a promise**: while `size()` stays within n, no sequence of inserts and erases

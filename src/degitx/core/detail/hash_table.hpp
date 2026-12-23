@@ -865,10 +865,14 @@ private:
                     ctrl_[i] = h2_of(hash);
                     break;
                 }
-                // Nothing moves into the group of the new element: it had an empty slot, so it was
-                // never full since the last rebuild and no probe sequence went past it.
-                DEGITX_ASSERT(tracked != to);
-                tracked = tracked == i ? to : tracked;
+                // Both ends: the element at i goes to `to`, and the one waiting there comes to i.
+                // The new one can be either, though its group was never full: an element that lost
+                // its place in a full group goes on to groups it never probed before.
+                if (tracked == i) {
+                    tracked = to;
+                } else if (tracked == to) {
+                    tracked = i;
+                }
                 if (ctrl_[to] == kEmpty) {
                     relocate(slots_ + to, slots_ + i);
                     ctrl_[i] = kEmpty;

@@ -120,7 +120,7 @@ void BM_IntLookupHitRandom(benchmark::State& state) {
     degitx::Xoshiro256PlusPlus rng(13);
     std::vector<std::uint64_t> order(1 << 16);
     for (auto& key : order) {
-        key = keys[degitx::uniform_below(rng, keys.size())];
+        key = keys[static_cast<std::size_t>(degitx::uniform_below(rng, keys.size()))];
     }
     std::size_t i = 0;
     std::uint64_t sum = 0;

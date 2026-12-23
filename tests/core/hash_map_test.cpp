@@ -415,6 +415,83 @@ TEST_F(HashMapTest, NothingAllocatesWithinTheReservedSize) {
     churn<ConstantHash>(51, 500);
 }
 
+// Keys that name the group they start in: key / 1000.
+struct GroupHash {
+    using is_avalanching = void;
+    std::size_t operator()(int key) const noexcept {
+        return (static_cast<std::size_t>(key / 1000) << 7U) | static_cast<std::size_t>(key % 1000);
+    }
+};
+
+// A rebuild in place can push an element out of a full group into the group of the new element,
+// which then has to change places. The insert must still return the new element.
+TEST_F(HashMapTest, InsertReturnsItsElementWhenARebuildDisplacesIt) {
+    CountingResource resource;
+    ResourceMap<int, int, GroupHash> map(&resource);
+    map.reserve(101);
+    ASSERT_EQ(map.capacity(), 128U); // 8 groups
+    const auto fill = [&map](int group, int first, int count) {
+        for (int i = first; i < first + count; ++i) {
+            map.try_emplace(group * 1000 + i, 1);
+        }
+    };
+    fill(5, 0, 16);
+    fill(6, 0, 16);
+    fill(5, 16, 1); // groups 5 and 6 are full: this one ends up in group 0
+    fill(0, 0, 15);
+    for (int group = 1; group <= 4; ++group) {
+        fill(group, 0, 16);
+    }
+    for (int i = 0; i < 13; ++i) {
+        ASSERT_EQ(map.erase(1000 + i), 1U); // tombstones: the next insert cleans them out
+    }
+
+    // The overflowed key goes home to group 5, one of 5 is pushed on to 6 and one of 6 to 7.
+    const auto [it, inserted] = map.try_emplace(7000, 42);
+    EXPECT_TRUE(inserted);
+    EXPECT_EQ(it->first, 7000);
+    EXPECT_EQ(it->second, 42);
+    EXPECT_EQ(map.size(), 100U);
+    for (const auto& [key, value] : map) {
+        ASSERT_NE(map.get(key), nullptr) << key;
+        ASSERT_EQ(value, key == 7000 ? 42 : 1) << key;
+    }
+    EXPECT_EQ(resource.allocations, 1);
+}
+
+// Most keys start in two of the eight groups, so rebuilds displace elements all the time.
+struct SkewedHash {
+    using is_avalanching = void;
+    std::size_t operator()(std::uint64_t key) const noexcept {
+        const std::uint64_t group = key % 8 < 3 ? 5 + (key % 2) : (key >> 3U) % 8;
+        return static_cast<std::size_t>((group << 7U) | ((key >> 6U) & 0x7fU));
+    }
+};
+
+TEST_F(HashMapTest, SubscriptWritesToItsOwnKeyUnderChurn) {
+    HashMap<std::uint64_t, std::uint64_t, SkewedHash> map(100);
+    Xoshiro256PlusPlus rng(29);
+    std::vector<std::uint64_t> keys;
+    for (int step = 0; step < 50000; ++step) {
+        const std::uint64_t key = rng();
+        map[key] = ~key;
+        ASSERT_NE(map.get(key), nullptr) << step;
+        ASSERT_EQ(*map.get(key), ~key) << step;
+        if (keys.size() < 99) {
+            keys.push_back(key);
+        } else {
+            std::uint64_t& victim = keys[static_cast<std::size_t>(uniform_below(rng, 99))];
+            ASSERT_EQ(map.erase(victim), 1U);
+            victim = key;
+        }
+    }
+    EXPECT_EQ(map.capacity(), 128U);
+    ASSERT_EQ(map.size(), keys.size());
+    for (const std::uint64_t key : keys) {
+        ASSERT_EQ(*map.get(key), ~key);
+    }
+}
+
 TEST_F(HashMapTest, ArgumentMayReferToAnElementThatMovesInPlace) {
     CountingResource resource;
     ResourceMap<int, std::string, CrowdedHash> map(&resource);
