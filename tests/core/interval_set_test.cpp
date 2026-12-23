@@ -1,6 +1,6 @@
 #include <degitx/core/interval_set.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/random.hpp>
-#include <degitx/core/resource_allocator.hpp>
 
 #include <gtest/gtest.h>
 #include <support/counting_resource.hpp>
@@ -184,7 +184,7 @@ TEST(IntervalSetTest, EraseFrontShortensOneInterval) {
 
 TEST(IntervalSetTest, StaysOffTheHeapAfterReserve) {
     test::CountingResource resource;
-    IntervalSet<std::uint32_t, ResourceAllocator<Interval<std::uint32_t>>> set(&resource);
+    IntervalSet<std::uint32_t, PmrAllocator<Interval<std::uint32_t>>> set(&resource);
     set.reserve(50);
     EXPECT_GE(set.capacity(), 50U);
     const int allocations = resource.allocations;

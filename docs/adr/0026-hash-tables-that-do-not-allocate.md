@@ -32,7 +32,7 @@ understood before changing the lookup.
    takes a table twice the size. A rebuild then frees at least 3/32 of the slots, which bounds its
    cost per insert; with 7/8 a full table could rebuild itself on every insert.
 3. **An allocator parameter** with the rules of ADR 0025: `std::allocator` by default, which takes
-   no room, `ResourceAllocator` for a memory resource, and it travels with the memory on move and swap.
+   no room, `PmrAllocator` for a memory resource, and it travels with the memory on move and swap.
 4. **No implicit copies**: `clone()` and `clone(allocator)`.
 5. **The lookup stays as it is.** The small-table loss was the benchmark's: it looked up the same
    1000 keys in the same order again and again, and the CPU learned the branches of every probe. A

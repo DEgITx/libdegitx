@@ -13,7 +13,7 @@
 //     there are. This needs a key and a value whose moves are noexcept and a hasher that
 //     is; with others, cleaning out goes through a new block.
 //   - Alloc (std::allocator<std::pair<const K, V>> by default) supplies memory only and moves with
-//     the map: ResourceAllocator for a memory resource, as in Array.
+//     the map: PmrAllocator for a memory resource, as in Array.
 //   - erase(iterator) returns nothing (finding the next element is work most callers do not
 //     need); erase while iterating with `map.erase(it++)`, or use erase_if(map, pred).
 //   - With a transparent hasher and equality (the default for string keys: degitx::Hash and

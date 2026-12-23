@@ -12,7 +12,7 @@
 // Bounded by design: try_push() reports a full queue at the point where the caller still knows
 // who is too slow and can decide (drop, retry, spill elsewhere). The capacity is fixed at
 // construction and rounded up to a power of two (minimum 2); memory is allocated once, from Alloc
-// (ResourceAllocator for a memory resource).
+// (PmrAllocator for a memory resource).
 // There is no blocking: the async runtime's Channel builds waiting on top of non-blocking queues.
 //
 // Elements may be any type with a nothrow move constructor and destructor; they are constructed

@@ -1,6 +1,6 @@
+#include <degitx/core/offset_allocator.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/random.hpp>
-#include <degitx/core/range_allocator.hpp>
-#include <degitx/core/resource_allocator.hpp>
 
 #include <gtest/gtest.h>
 #include <support/counting_resource.hpp>
@@ -16,8 +16,8 @@ namespace {
 
 using test::CountingResource;
 
-TEST(RangeAllocatorTest, HandsOutNeighbouringRanges) {
-    RangeAllocator ranges(100);
+TEST(OffsetAllocatorTest, HandsOutNeighbouringRanges) {
+    OffsetAllocator ranges(100);
     EXPECT_EQ(ranges.allocate(40), 0U);
     EXPECT_EQ(ranges.allocate(40), 40U);
     EXPECT_EQ(ranges.used(), 80U);
@@ -31,17 +31,17 @@ TEST(RangeAllocatorTest, HandsOutNeighbouringRanges) {
     EXPECT_EQ(ranges.allocate(50), 0U);
 }
 
-TEST(RangeAllocatorTest, NothingComesFromNothing) {
-    RangeAllocator empty;
+TEST(OffsetAllocatorTest, NothingComesFromNothing) {
+    OffsetAllocator empty;
     EXPECT_EQ(empty.allocate(1), std::nullopt);
-    RangeAllocator ranges(10);
+    OffsetAllocator ranges(10);
     EXPECT_EQ(ranges.allocate(0), std::nullopt);
     ranges.deallocate(3, 0);
     EXPECT_EQ(ranges.used(), 0U);
 }
 
-TEST(RangeAllocatorTest, MergesReturnedNeighbours) {
-    RangeAllocator ranges(90);
+TEST(OffsetAllocatorTest, MergesReturnedNeighbours) {
+    OffsetAllocator ranges(90);
     for (int i = 0; i < 3; ++i) {
         ASSERT_TRUE(ranges.allocate(30).has_value());
     }
@@ -55,8 +55,8 @@ TEST(RangeAllocatorTest, MergesReturnedNeighbours) {
     EXPECT_EQ(ranges.allocate(90), 0U);
 }
 
-TEST(RangeAllocatorTest, TakesTheFirstRangeThatFits) {
-    RangeAllocator ranges(100);
+TEST(OffsetAllocatorTest, TakesTheFirstRangeThatFits) {
+    OffsetAllocator ranges(100);
     ASSERT_EQ(ranges.allocate(50), 0U);
     ASSERT_EQ(ranges.allocate(10), 50U);
     ranges.deallocate(0, 50);
@@ -64,11 +64,11 @@ TEST(RangeAllocatorTest, TakesTheFirstRangeThatFits) {
     EXPECT_EQ(ranges.allocate(40), 60U);
 }
 
-TEST(RangeAllocatorTest, NeverHandsOutAnythingTwiceNorAllocatesAfterReserve) {
+TEST(OffsetAllocatorTest, NeverHandsOutAnythingTwiceNorAllocatesAfterReserve) {
     constexpr std::uint64_t kCapacity = 4096;
     constexpr std::size_t kLive = 100;
     CountingResource resource;
-    BasicRangeAllocator<ResourceAllocator<Interval<std::uint64_t>>> ranges(&resource);
+    BasicOffsetAllocator<PmrAllocator<Interval<std::uint64_t>>> ranges(&resource);
     ranges.reserve(kLive + 1);
     ranges.reset(kCapacity);
     const int allocations = resource.allocations;
@@ -112,8 +112,8 @@ TEST(RangeAllocatorTest, NeverHandsOutAnythingTwiceNorAllocatesAfterReserve) {
     EXPECT_EQ(resource.allocations, allocations);
 }
 
-TEST(RangeAllocatorDeathTest, ReturningTwiceIsChecked) {
-    RangeAllocator ranges(100);
+TEST(OffsetAllocatorDeathTest, ReturningTwiceIsChecked) {
+    OffsetAllocator ranges(100);
     ASSERT_EQ(ranges.allocate(50), 0U);
     EXPECT_DEATH_IF_SUPPORTED(ranges.deallocate(40, 20), "partly free");
     EXPECT_DEATH_IF_SUPPORTED(ranges.deallocate(90, 20), "outside");

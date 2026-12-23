@@ -1,5 +1,5 @@
 #include <degitx/core/array.hpp>
-#include <degitx/core/resource_allocator.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 
 #include <gtest/gtest.h>
 #include <support/counting_resource.hpp>
@@ -469,7 +469,7 @@ TEST_F(ArrayTest, CloneThatThrowsDestroysCopiedElements) {
 // --- Without inline storage ------------------------------------------------------------------
 
 static_assert(sizeof(Array<int>) == 3 * sizeof(void*));
-static_assert(sizeof(Array<int, 0, ResourceAllocator<int>>) == 4 * sizeof(void*));
+static_assert(sizeof(Array<int, 0, PmrAllocator<int>>) == 4 * sizeof(void*));
 
 TEST_F(ArrayTest, HeapOnlyStartsWithoutABlock) {
     Array<int> a;
@@ -564,7 +564,7 @@ TEST_F(ArrayTest, EraseUnordered) {
 // --- Allocators ------------------------------------------------------------------------------
 
 template <class T, std::size_t N = 0>
-using ResourceArray = Array<T, N, ResourceAllocator<T>>;
+using ResourceArray = Array<T, N, PmrAllocator<T>>;
 
 TEST_F(ArrayTest, NothingAllocatesWithinCapacity) {
     CountingResource resource;

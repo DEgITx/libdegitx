@@ -3,8 +3,8 @@
 
 #include <degitx/core/arena.hpp>
 #include <degitx/core/block_pool.hpp>
+#include <degitx/core/offset_allocator.hpp>
 #include <degitx/core/random.hpp>
-#include <degitx/core/range_allocator.hpp>
 #include <degitx/core/virtual_arena.hpp>
 
 #include <benchmark/benchmark.h>
@@ -125,11 +125,11 @@ void BM_Replace_BlockPool(benchmark::State& state) {
 }
 BENCHMARK(BM_Replace_BlockPool);
 
-// --- RangeAllocator: `n` live ranges, a random one replaced each time --------------------------
+// --- OffsetAllocator: `n` live ranges, a random one replaced each time --------------------------
 
 void BM_RangeReplace(benchmark::State& state) {
     const auto count = static_cast<std::size_t>(state.range(0));
-    degitx::RangeAllocator ranges(count * 100);
+    degitx::OffsetAllocator ranges(count * 100);
     ranges.reserve(count + 1);
     degitx::Xoshiro256PlusPlus rng(6);
     std::vector<std::pair<std::uint64_t, std::uint64_t>> live;

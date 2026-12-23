@@ -28,10 +28,10 @@ admitted a container of our own only where it beats `std` in a benchmark. A seco
    test, and the containers that get an allocator next (`HashMap`, the queues) make the same promise.
 4. **The allocator is a template parameter**, so whoever does not need one pays nothing, not even
    a pointer. It supplies memory only.
-5. **`ResourceAllocator<T>`** (`resource_allocator.hpp`) binds a container to a
+5. **`PmrAllocator<T>`** (`pmr_allocator.hpp`) binds a container to a
    `std::pmr::memory_resource` at run time, which is what our arenas already are.
    `std::pmr::polymorphic_allocator` stays behind when its container is moved, so a move between
-   resources copies elements one by one and allocates; `ResourceAllocator` travels with the memory.
+   resources copies elements one by one and allocates; `PmrAllocator` travels with the memory.
    `Array` rejects allocators that would make a move copy.
 6. **No macro changes a layout.** A build flag that switched containers to another allocator would
    give one type two layouts in a program whose parts were built differently (dxdemon and librats

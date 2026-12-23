@@ -104,9 +104,9 @@ in core: `HashMap` / `HashSet` (open addressing, control-byte groups, heterogene
 `Ewma`, `WindowedMax` / `WindowedMin`, `RateMeter`; benchmarks against `std` in
 `bench/core/hash_map_bench.cpp` and `collections_bench.cpp`; ADR 0022.
 **Stage 15 started** — the base layer of the engine dx: `Array` with an allocator in place of
-`SmallVector`, `ResourceAllocator` (ADR 0025); `HashMap` / `HashSet` with an allocator and a rebuild
+`SmallVector`, `PmrAllocator` (ADR 0025); `HashMap` / `HashSet` with an allocator and a rebuild
 in place (ADR 0026); errors from literals without the heap, queues with an allocator, `FixedBitSet`
-(ADR 0027); `String`, `VirtualArena`, `BlockPool`, `RangeAllocator`, `fnv1a_64` (ADR 0028).
+(ADR 0027); `String`, `VirtualArena`, `BlockPool`, `OffsetAllocator`, `fnv1a_64` (ADR 0028).
 Living document — update stage status as work lands.
 
 Stage numbers are referenced by `dxdemon/docs/PLAN.md` ("needs from common"); keep them
@@ -484,7 +484,7 @@ install rules for the shared mode, when a consumer ships it.
 Scoped 2026-12-23. The game engine dx replaces its own base layer with libdegitx; its plan, with
 the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repository. What it needs here:
 - **15a `Array`** (code complete) — `SmallVector` grown into the one growable array: N = 0, an
-  allocator, no implicit copies, `append`, `erase_unordered`; `ResourceAllocator`; ADR 0025.
+  allocator, no implicit copies, `append`, `erase_unordered`; `PmrAllocator`; ADR 0025.
 - **15b `HashMap` / `HashSet`** (code complete) — an allocator, no implicit copies, a rebuild in
   place (no allocation after `reserve(n)`, also under churn); the small-table lookup turned out to
   be faster than dx's once the order of keys does not repeat; ADR 0026.
@@ -493,7 +493,7 @@ the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repos
 - **15d** (code complete) `MpmcQueue` and `SpscQueue` with an allocator, `FixedBitSet`; ADR 0027.
 - **15e `String`** (code complete) — 23 characters inside its 24 bytes, an allocator, arguments may be
   parts of the string; ADR 0028.
-- **15f** (code complete) `VirtualArena`, `BlockPool`, `RangeAllocator` over `IntervalSet`, `fnv1a_64`;
+- **15f** (code complete) `VirtualArena`, `BlockPool`, `OffsetAllocator` over `IntervalSet`, `fnv1a_64`;
   dx's array of pages and its 128-bit hash were not taken over; ADR 0028.
 - **15g**, when a second project needs them: crash handler, directory watch, running a program,
   service and autostart helpers (stage 11), work-stealing deque.
@@ -587,7 +587,7 @@ Source: L = librats, ii, dx, "new" = written from scratch. Reference code is alw
 | `endian.hpp`, `byte_io.hpp` | `byteswap`, `read_le/be<T>`, `write_le/be<T>`, `ByteReader`, `ByteWriter`, `append_le/be` (bit tricks: `<bit>`) | L `bittorrent/byte_io` |
 | `hash.hpp` | `hash_bytes` (rapidhash V3), `hash_mix`, `hash_combine`, `Hash<T>`, `TransparentHash` | rapidhash (MIT) + dx mixers, ADR 0002 |
 | `crc.hpp` | `crc32`, `crc32c` | new |
-| `array.hpp`, `resource_allocator.hpp` | `Array<T, N, Alloc>` (was `SmallVector`), `erase`, `erase_if`; `ResourceAllocator<T>` (stage 15) | ii, dx; ADR 0025 |
+| `array.hpp`, `pmr_allocator.hpp` | `Array<T, N, Alloc>` (was `SmallVector`), `erase`, `erase_if`; `PmrAllocator<T>` (stage 15) | ii, dx; ADR 0025 |
 | `inplace_function.hpp`, `function_ref.hpp` | `InplaceFunction<Sig, Cap>` (move-only), `FunctionRef<Sig>` | dx, ii |
 | `ring_buffer.hpp` | `RingBuffer<T>` (growable deque in one block) | L, dx |
 | `mpmc_queue.hpp`, `spsc_queue.hpp` | `MpmcQueue<T>` (Vyukov), `SpscQueue<T>` (cached indices) | dx, new |

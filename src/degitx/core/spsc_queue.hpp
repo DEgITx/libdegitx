@@ -10,7 +10,7 @@
 // its dedicated worker.
 //
 // Bounded, fixed capacity rounded up to a power of two, allocated once at construction, from Alloc
-// (ResourceAllocator for a memory resource). No blocking. Elements may be any type with a nothrow
+// (PmrAllocator for a memory resource). No blocking. Elements may be any type with a nothrow
 // destructor; they are constructed in place, destroyed on pop, and those still queued are destroyed
 // with the queue. An exception from an element constructor or move leaves the queue unchanged.
 //

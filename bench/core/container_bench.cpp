@@ -4,7 +4,7 @@
 #include <degitx/core/compiler.hpp>
 #include <degitx/core/function_ref.hpp>
 #include <degitx/core/inplace_function.hpp>
-#include <degitx/core/resource_allocator.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/ring_buffer.hpp>
 
 #include <benchmark/benchmark.h>
@@ -92,7 +92,7 @@ void BM_RefillReserved(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 1000);
 }
-using ResourceArray = degitx::Array<std::uint64_t, 0, degitx::ResourceAllocator<std::uint64_t>>;
+using ResourceArray = degitx::Array<std::uint64_t, 0, degitx::PmrAllocator<std::uint64_t>>;
 BENCHMARK(BM_RefillReserved<std::vector<std::uint64_t>>);
 BENCHMARK(BM_RefillReserved<degitx::Array<std::uint64_t>>);
 BENCHMARK(BM_RefillReserved<ResourceArray>);

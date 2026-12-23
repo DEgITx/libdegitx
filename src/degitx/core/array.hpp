@@ -5,7 +5,7 @@
 //
 //     Array<int> ids;                  // on the heap, 24 bytes like std::vector
 //     Array<Frame, 16> stack;          // no heap up to 16 elements, moves to the heap beyond
-//     Array<int, 0, ResourceAllocator<int>> scratch(&arena);   // from a memory resource
+//     Array<int, 0, PmrAllocator<int>> scratch(&arena);   // from a memory resource
 //
 // Not std::array: the size changes at run time. Semantics follow std::vector, except:
 //   - No implicit copies: a copy is an allocation and a copy of every element, and should be
@@ -21,7 +21,7 @@
 //     std::allocator, i.e. fatal for code built on degitx (ARCHITECTURE 6.3).
 //   - Alloc supplies memory only: elements are constructed directly, without
 //     allocator_traits::construct. It must move with the container (ADR 0025), so
-//     std::pmr::polymorphic_allocator is rejected: use ResourceAllocator.
+//     std::pmr::polymorphic_allocator is rejected: use PmrAllocator.
 //
 // Exception safety for element types whose operations may throw: growth gives the strong
 // guarantee (elements are moved only if their move constructor is noexcept, otherwise copied);
@@ -84,7 +84,7 @@ class Array {
                   "the allocator must hand out T*");
     static_assert(AllocTraits::propagate_on_container_move_assignment::value ||
                       AllocTraits::is_always_equal::value,
-                  "the allocator must move with the array (ResourceAllocator instead of "
+                  "the allocator must move with the array (PmrAllocator instead of "
                   "std::pmr::polymorphic_allocator), or a move would copy the elements");
 
     static constexpr bool kNothrowMove = N == 0 || std::is_nothrow_move_constructible_v<T>;

@@ -184,7 +184,7 @@ components listed in its "depends on" column. `core` depends on the standard lib
 
 | Component | Namespace | Contents | Depends on | External |
 |---|---|---|---|---|
-| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash), stable hash of names (`fnv1a_64`), crc32/crc32c (hardware-accelerated), containers (`Array`, `String`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `FixedBitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas and pools (`std::pmr`), `RangeAllocator`, ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
+| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash), stable hash of names (`fnv1a_64`), crc32/crc32c (hardware-accelerated), containers (`Array`, `String`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `FixedBitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas and pools (`std::pmr`), `OffsetAllocator`, ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
 | sys | `degitx::sys` | OS error capture, files (read/write, atomic replace), mapped files, dynamic libraries, env, standard paths (incl. Android/iOS sandboxes), CPU info/features, thread naming/affinity, CSPRNG, process info | core | — |
 | log | `degitx::log` | leveled, categorized logging, sinks (console, rotating file, logcat, os_log, OutputDebugString), optional async delivery | core, sys | — |
 | metrics | `degitx::metrics` | counters, gauges, histograms, registry with labels, Prometheus text and JSON snapshot | core, json | — |
@@ -314,7 +314,7 @@ using Status = Result<void>;
   `VirtualArena` (ADR 0028) does the same over one range of reserved address space, committed as it
   grows: after its peak it asks the system for nothing. `BlockPool` hands out blocks of one size.
 - Allocators (ADR 0025) are a template parameter of the container, `std::allocator` by default, so
-  they cost nothing where they are not used. `ResourceAllocator` binds a container to a
+  they cost nothing where they are not used. `PmrAllocator` binds a container to a
   `memory_resource` at run time and moves with it. `Array`, `String`, `HashMap`, `HashSet`,
   `IntervalSet` and the queues take one. `RingBuffer` and the others do not take one yet.
 - A container with an allocator does not touch it without growth: after `reserve(n)`, holding up

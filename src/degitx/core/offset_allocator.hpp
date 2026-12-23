@@ -1,9 +1,9 @@
 #pragma once
 
-// RangeAllocator: hands out ranges [offset, offset + size) of something it never touches: indices
+// OffsetAllocator: hands out ranges [offset, offset + size) of something it never touches: indices
 // in a buffer on the GPU, pages of an atlas, slots of a particle array, sectors of a file.
 //
-//     RangeAllocator indices(kIndexCapacity);
+//     OffsetAllocator indices(kIndexCapacity);
 //     if (const std::optional<std::uint64_t> first = indices.allocate(mesh.index_count)) { ... }
 //     indices.deallocate(*first, mesh.index_count);
 //
@@ -28,10 +28,10 @@
 namespace degitx {
 
 template <class Alloc = std::allocator<Interval<std::uint64_t>>>
-class BasicRangeAllocator {
+class BasicOffsetAllocator {
 public:
-    explicit BasicRangeAllocator(const Alloc& allocator = Alloc()) : free_(allocator) {}
-    explicit BasicRangeAllocator(std::uint64_t capacity, const Alloc& allocator = Alloc())
+    explicit BasicOffsetAllocator(const Alloc& allocator = Alloc()) : free_(allocator) {}
+    explicit BasicOffsetAllocator(std::uint64_t capacity, const Alloc& allocator = Alloc())
         : free_(allocator) {
         reset(capacity);
     }
@@ -68,9 +68,9 @@ public:
     // outside is a checked failure: the next owner would share it.
     void deallocate(std::uint64_t offset, std::uint64_t size) {
         DEGITX_CHECK_MSG(size <= capacity_ && offset <= capacity_ - size,
-                         "RangeAllocator: [{}, +{}) is outside of {}", offset, size, capacity_);
+                         "OffsetAllocator: [{}, +{}) is outside of {}", offset, size, capacity_);
         const std::uint64_t added = free_.insert(offset, offset + size);
-        DEGITX_CHECK_MSG(added == size, "RangeAllocator: [{}, +{}) was partly free", offset, size);
+        DEGITX_CHECK_MSG(added == size, "OffsetAllocator: [{}, +{}) was partly free", offset, size);
     }
 
     [[nodiscard]] std::uint64_t capacity() const noexcept { return capacity_; }
@@ -96,6 +96,6 @@ private:
     std::uint64_t capacity_ = 0;
 };
 
-using RangeAllocator = BasicRangeAllocator<>;
+using OffsetAllocator = BasicOffsetAllocator<>;
 
 } // namespace degitx

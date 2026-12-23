@@ -16,7 +16,7 @@
 // (begin == end) is ignored. T is an integer type; because intervals are half-open, the maximum
 // value of T itself can never be in the set. Not thread-safe.
 //
-// Alloc supplies the memory of the vector (ResourceAllocator, for one of a memory resource). It is
+// Alloc supplies the memory of the vector (PmrAllocator, for one of a memory resource). It is
 // touched only when the number of intervals passes capacity(): reserve(n) keeps a set of up to n
 // intervals off the heap.
 

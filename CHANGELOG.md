@@ -10,7 +10,7 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - Breaking: it is not copied implicitly. Migration: `b = a.clone()`, or `b.assign(a.begin(),
     a.end())` to keep the block of b.
   - N may be 0, the default: an array of three pointers with everything on the heap.
-  - An allocator parameter, and `ResourceAllocator` for a `std::pmr::memory_resource` that moves
+  - An allocator parameter, and `PmrAllocator` for a `std::pmr::memory_resource` that moves
     with the container.
   - `append`, `erase_unordered`, `clone`, `get_allocator`.
   - Growing moves and destroys the elements in one pass.
@@ -33,7 +33,7 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - `String` / `BasicString<Alloc>` (`string.hpp`): 23 characters inside 24 bytes, an allocator.
   - `VirtualArena` (`virtual_arena.hpp`): an arena over reserved address space.
   - `BlockPool` (`block_pool.hpp`): blocks of one size as a `std::pmr::memory_resource`.
-  - `RangeAllocator` (`range_allocator.hpp`): ranges of something it never touches.
+  - `OffsetAllocator` (`offset_allocator.hpp`): ranges of something it never touches.
   - `fnv1a_64` (`fnv.hpp`): a hash that may be stored.
   - `arena_array`, `arena_array_for_overwrite`, `arena_create` for both arenas.
   - `ArenaScope` is a template. Migration: `ArenaScope scope(arena)` is unchanged; where the type is

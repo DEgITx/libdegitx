@@ -8,7 +8,7 @@
 //     label.append_format("{:.1f} ms", frame_time);  // formats straight into it
 //     HashMap<String, Texture> textures;             // textures.find("albedo") makes no String
 //
-//     BasicString<ResourceAllocator<char>> path(&arena);   // from a memory resource
+//     BasicString<PmrAllocator<char>> path(&arena);   // from a memory resource
 //
 // std::string stays the default (ARCHITECTURE 6.3). This one is for code that keeps many short
 // strings, must not touch the heap on a hot path, or has to say where the memory comes from:
@@ -148,7 +148,7 @@ class BasicString {
                   "the allocator must hand out char*");
     static_assert(AllocTraits::propagate_on_container_move_assignment::value ||
                       AllocTraits::is_always_equal::value,
-                  "the allocator must move with the string (ResourceAllocator instead of "
+                  "the allocator must move with the string (PmrAllocator instead of "
                   "std::pmr::polymorphic_allocator), or a move would copy the characters");
 
     static constexpr bool kCopyable = AllocTraits::is_always_equal::value;

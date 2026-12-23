@@ -1,7 +1,7 @@
 #include <degitx/core/hash_map.hpp>
 #include <degitx/core/hash_set.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/random.hpp>
-#include <degitx/core/resource_allocator.hpp>
 
 #include <gtest/gtest.h>
 #include <support/counting_resource.hpp>
@@ -364,8 +364,7 @@ TEST_F(HashMapTest, EqualityIgnoresOrderAndCapacity) {
 // --- Allocators and rebuilds in place ----------------------------------------------------------
 
 template <class K, class V, class Hasher = Hash<K>>
-using ResourceMap =
-    HashMap<K, V, Hasher, std::equal_to<>, ResourceAllocator<std::pair<const K, V>>>;
+using ResourceMap = HashMap<K, V, Hasher, std::equal_to<>, PmrAllocator<std::pair<const K, V>>>;
 
 // Keys that share seven starting groups: probe sequences are long, and rebuilding in place has
 // to make elements change places.
@@ -546,7 +545,7 @@ TEST_F(HashMapTest, MatchesStdUnorderedMapWithoutAllocating) {
 TEST(HashSetTest, AllocatorAndClone) {
     CountingResource resource;
     {
-        using Set = HashSet<int, Hash<int>, std::equal_to<>, ResourceAllocator<int>>;
+        using Set = HashSet<int, Hash<int>, std::equal_to<>, PmrAllocator<int>>;
         Set set(&resource);
         set.reserve(100);
         for (int i = 0; i < 10000; ++i) {

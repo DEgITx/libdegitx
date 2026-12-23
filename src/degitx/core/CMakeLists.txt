@@ -39,15 +39,15 @@ degitx_add_component(core
         lru_cache.hpp
         memory.hpp
         mpmc_queue.hpp
+        offset_allocator.hpp
         parse.cpp
         parse.hpp
         platform.hpp
         platform/cpu_features.hpp
         platform/virtual_memory.hpp
+        pmr_allocator.hpp
         random.hpp
-        range_allocator.hpp
         rate_meter.hpp
-        resource_allocator.hpp
         result.cpp
         result.hpp
         ring_buffer.hpp

@@ -1,7 +1,7 @@
 #include <degitx/core/arena.hpp>
 #include <degitx/core/hash_map.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/random.hpp>
-#include <degitx/core/resource_allocator.hpp>
 #include <degitx/core/string.hpp>
 
 #include <gtest/gtest.h>
@@ -34,7 +34,7 @@ struct std::formatter<degitx::test::ThrowsAfterOutput> : std::formatter<std::str
 namespace degitx {
 namespace {
 
-using ArenaString = BasicString<ResourceAllocator<char>>;
+using ArenaString = BasicString<PmrAllocator<char>>;
 using test::CountingResource;
 using test::ThrowsAfterOutput;
 

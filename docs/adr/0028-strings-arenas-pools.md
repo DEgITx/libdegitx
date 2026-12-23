@@ -36,7 +36,7 @@ The last pieces the engine dx needs from its base layer (PLAN stage 15e and 15f)
      `arena_create` make arrays and objects without a container.
 3. **`BlockPool`**: blocks of one size as a `memory_resource`, with a `reserve()`, which
    `std::pmr::unsynchronized_pool_resource` lacks. Requests that do not fit a block go to upstream.
-4. **`RangeAllocator`** on top of `IntervalSet`, which merges neighbours already. `IntervalSet` got
+4. **`OffsetAllocator`** on top of `IntervalSet`, which merges neighbours already. `IntervalSet` got
    an allocator, `reserve()` and `erase_front()`.
 5. **`fnv1a_64`** for names stored in files: the algorithm is in the name and never changes.
 6. Not taken over:
@@ -94,5 +94,5 @@ after). Measure on both kinds.
   to 9): the tag is one byte of a word just written. Reading it as a word cures that and slows down
   `push_back` on a performance core, so it stays a byte.
 - `VirtualArena` needs address space: on 32-bit targets, tens of megabytes at most.
-- `RangeAllocator` checks its input also in release builds: returning a range twice ends the
+- `OffsetAllocator` checks its input also in release builds: returning a range twice ends the
   process, where dx went on with a corrupted list.

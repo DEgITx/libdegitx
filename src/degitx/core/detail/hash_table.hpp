@@ -366,7 +366,7 @@ public:
                   "the allocator must hand out value_type* (std::pair<const K, V>* for a map)");
     static_assert(AllocTraits::propagate_on_container_move_assignment::value ||
                       AllocTraits::is_always_equal::value,
-                  "the allocator must move with the table (ResourceAllocator instead of "
+                  "the allocator must move with the table (PmrAllocator instead of "
                   "std::pmr::polymorphic_allocator), or a move would copy the elements");
 
     // Lookups by any type the hasher and the equality accept, without converting to key_type.

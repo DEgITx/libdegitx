@@ -1,6 +1,6 @@
 #include <degitx/core/cpu_relax.hpp>
 #include <degitx/core/mpmc_queue.hpp>
-#include <degitx/core/resource_allocator.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/spsc_queue.hpp>
 
 #include <gtest/gtest.h>
@@ -137,9 +137,9 @@ void uses_one_block() {
 }
 
 TEST(QueueAllocatorTest, OneBlockFromTheResource) {
-    uses_one_block<MpmcQueue<int, ResourceAllocator<int>>>();
-    uses_one_block<SpscQueue<int, ResourceAllocator<int>>>();
-    static_assert(sizeof(SpscQueue<int>) <= sizeof(SpscQueue<int, ResourceAllocator<int>>));
+    uses_one_block<MpmcQueue<int, PmrAllocator<int>>>();
+    uses_one_block<SpscQueue<int, PmrAllocator<int>>>();
+    static_assert(sizeof(SpscQueue<int>) <= sizeof(SpscQueue<int, PmrAllocator<int>>));
 }
 
 TEST(QueueDeathTest, HugeCapacityIsChecked) {

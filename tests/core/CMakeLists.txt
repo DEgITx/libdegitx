@@ -23,11 +23,11 @@ degitx_add_test(core
         interval_set_test.cpp
         lru_cache_test.cpp
         memory_test.cpp
+        offset_allocator_test.cpp
         parse_test.cpp
         platform_test.cpp
         queue_test.cpp
         random_test.cpp
-        range_allocator_test.cpp
         result_test.cpp
         ring_buffer_test.cpp
         scope_exit_test.cpp

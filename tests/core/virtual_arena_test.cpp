@@ -1,7 +1,7 @@
 #include <degitx/core/array.hpp>
 #include <degitx/core/compiler.hpp>
 #include <degitx/core/memory.hpp>
-#include <degitx/core/resource_allocator.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/virtual_arena.hpp>
 
 #include <gtest/gtest.h>
@@ -204,7 +204,7 @@ TEST(VirtualArenaTest, WorksAsAMemoryResource) {
     EXPECT_TRUE(is_aligned(resource.allocate(10, 128), 128));
     EXPECT_THROW(static_cast<void>(resource.allocate(8 * kMiB)), std::bad_alloc);
     std::pmr::vector<std::pmr::string> names(&arena);
-    Array<int, 0, ResourceAllocator<int>> numbers(&arena);
+    Array<int, 0, PmrAllocator<int>> numbers(&arena);
     for (int i = 0; i < 1000; ++i) {
         names.emplace_back("a name that does not fit into the string itself");
         numbers.push_back(i);
