@@ -15,6 +15,13 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - `append`, `erase_unordered`, `clone`, `get_allocator`.
   - Growing moves and destroys the elements in one pass.
   - Breaking: `json::Writer`, `json::Decoder` and `bencode::Writer` can be moved but not copied.
+- `core`: `HashMap` and `HashSet` stop allocating once they have room (ADR 0026).
+  - After `reserve(n)` no sequence of inserts and erases that stays within n elements allocates: the
+    table cleans out erased slots in place. Needs noexcept moves and a noexcept hasher.
+  - An allocator parameter, `get_allocator`, `clone`.
+  - Breaking: `HashMap`, `HashSet`, `LruCache` and `ExpiringMap` are not copied implicitly.
+    Migration: `b = a.clone()` for the first two.
+  - `reserve(n)` may choose twice the capacity it did, for n just under 7/8 of a power of two.
 - `log`: lines have local time and colored categories.
   - Breaking: `LineFormat::time` is a `TimeFormat` (`none`, `local`, `local_offset`, `utc`), not a
     `bool`. Migration: `false` is `TimeFormat::none`, `true` is `TimeFormat::utc` for the lines as

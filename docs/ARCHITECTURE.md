@@ -311,10 +311,10 @@ using Status = Result<void>;
   poisons memory it is not handing out in AddressSanitizer builds, so use-after-rewind is caught.
 - Allocators (ADR 0025) are a template parameter of the container, `std::allocator` by default, so
   they cost nothing where they are not used. `ResourceAllocator` binds a container to a
-  `memory_resource` at run time and moves with it. `Array` takes one; `HashMap` and the queues
-  follow when a consumer needs them. `RingBuffer` and the others do not take one yet.
+  `memory_resource` at run time and moves with it. `Array`, `HashMap` and `HashSet` take one;
+  the queues follow when a consumer needs them. `RingBuffer` and the others do not take one yet.
 - A container with an allocator does not touch it without growth: after `reserve(n)`, holding up
-  to n elements allocates nothing. Such a container is not copied implicitly (`clone()`).
+  to n elements allocates nothing, however many come and go (ADR 0026 for hash tables). Such a container is not copied implicitly (`clone()`).
 - No macro changes the layout of a type: parts of one program may be built with different flags.
 - Container element types may throw from constructors and copies (strong guarantee on growth,
   `move_if_noexcept` semantics); destructors must not throw. Our own code still never throws.

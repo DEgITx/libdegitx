@@ -162,7 +162,8 @@ with about half the keys fitting; `ExpiringMap` insert plus periodic expire is 4
 `RateMeter::add` is 2.7 ns and `WindowedMax::update` 2.6 ns.
 
 ## Consequences
-- The hash table wins everywhere except integer lookups in small tables that sit in cache.
+- (Corrected by ADR 0026: the loss below is that of a benchmark that repeats one order of keys.)
+  The hash table wins everywhere except integer lookups in small tables that sit in cache.
   There, MSVC's `std::unordered_map` gets by with fewer instructions (hash, bucket, one node),
   and our table is about 1 ns slower per lookup (2.6 vs 1.6 ns for a hit, 2.1 vs 1.2 for a
   miss). That is the cost of loading and comparing a group of control bytes.
@@ -225,5 +226,5 @@ with about half the keys fitting; `ExpiringMap` insert plus periodic expire is 4
   - librats replaces `Bitfield`, `RangeSet`, its hand-written EWMAs and BBR filters, and its
   expiring maps (stage 13).
   - A true in-place rehash (rather than rebuilding into a new block of the same size) would
-    remove the occasional allocation under steady churn; not needed yet.
+    remove the occasional allocation under steady churn; not needed yet. Done in ADR 0026.
 - Breaking: none. `degitx::Hash` specializations gained `is_avalanching`, which is additive.

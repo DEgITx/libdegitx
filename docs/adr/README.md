@@ -48,3 +48,4 @@ What becomes easier or harder; follow-up work.
 | [0023](0023-sockets-from-callbacks.md) | Sockets from callbacks: the socket owns its watch, a connect in two steps, a thread per loop | Accepted |
 | [0024](0024-udp-batches-and-multicast.md) | UDP batches and multicast: runs the kernel may cut, one behaviour on every OS | Accepted |
 | [0025](0025-array-and-allocators.md) | One growable array, allocators that move with the container, no hidden allocations | Accepted |
+| [0026](0026-hash-tables-that-do-not-allocate.md) | Hash tables that stop allocating: rebuild in place, an allocator, no implicit copies | Accepted |

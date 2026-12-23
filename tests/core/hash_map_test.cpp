@@ -1,10 +1,13 @@
 #include <degitx/core/hash_map.hpp>
 #include <degitx/core/hash_set.hpp>
 #include <degitx/core/random.hpp>
+#include <degitx/core/resource_allocator.hpp>
 
 #include <gtest/gtest.h>
+#include <support/counting_resource.hpp>
 #include <support/tracked.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -13,8 +16,10 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace degitx {
@@ -29,12 +34,19 @@ struct Hash<test::BasicTracked<NothrowMove>> {
 
 namespace {
 
+using test::CountingResource;
 using test::ThrowingMoveTracked;
 using test::Tracked;
 
 static_assert(std::forward_iterator<HashMap<int, int>::iterator>);
 static_assert(std::forward_iterator<HashMap<int, int>::const_iterator>);
 static_assert(std::forward_iterator<HashSet<int>::const_iterator>);
+static_assert(!std::is_copy_constructible_v<HashMap<int, int>>); // clone() copies
+static_assert(!std::is_copy_assignable_v<HashSet<int>>);
+static_assert(std::is_nothrow_default_constructible_v<HashMap<int, int>>);
+static_assert(std::is_nothrow_move_constructible_v<HashMap<int, int>>);
+static_assert(std::is_nothrow_move_assignable_v<HashSet<int>>);
+static_assert(sizeof(HashMap<int, int>) == 5 * sizeof(void*)); // std::allocator takes no room
 static_assert(
     std::is_convertible_v<HashMap<int, int>::iterator, HashMap<int, int>::const_iterator>);
 
@@ -214,13 +226,13 @@ TEST_F(HashMapTest, ElementsAreDestroyedExactlyOnce) {
         for (int i = 0; i < 200; i += 3) {
             map.erase(i);
         }
-        HashMap<int, Tracked> copy = map;
+        HashMap<int, Tracked> copy = map.clone();
         EXPECT_EQ(copy, map);
         HashMap<int, Tracked> moved = std::move(map);
         EXPECT_EQ(moved, copy);
         copy.clear();
         EXPECT_TRUE(copy.empty());
-        moved = copy;
+        moved = copy.clone();
         EXPECT_TRUE(moved.empty());
     }
     EXPECT_EQ(Tracked::counters.alive, 0);
@@ -347,6 +359,208 @@ TEST_F(HashMapTest, EqualityIgnoresOrderAndCapacity) {
     EXPECT_NE(a, b);
     b.erase(2);
     EXPECT_NE(a, b);
+}
+
+// --- Allocators and rebuilds in place ----------------------------------------------------------
+
+template <class K, class V, class Hasher = Hash<K>>
+using ResourceMap =
+    HashMap<K, V, Hasher, std::equal_to<>, ResourceAllocator<std::pair<const K, V>>>;
+
+// Keys that share seven starting groups: probe sequences are long, and rebuilding in place has
+// to make elements change places.
+struct CrowdedHash {
+    std::size_t operator()(int key) const noexcept { return static_cast<std::size_t>(key % 7); }
+};
+
+// `live` elements in a map that reserved room for them, the oldest replaced by a new one over and
+// over: not one allocation after the first, and every element is there.
+template <class Hasher>
+void churn(int live, int replacements) {
+    SCOPED_TRACE(live);
+    CountingResource resource;
+    {
+        ResourceMap<int, Tracked, Hasher> map(&resource);
+        map.reserve(static_cast<std::size_t>(live));
+        const std::size_t capacity = map.capacity();
+        for (int key = 0; key < live; ++key) {
+            map.try_emplace(key, key);
+        }
+        for (int key = live; key < live + replacements; ++key) {
+            ASSERT_EQ(map.erase(key - live), 1U);
+            const auto [it, inserted] = map.try_emplace(key, key);
+            ASSERT_TRUE(inserted);
+            ASSERT_EQ(it->first, key); // the slot it was moved to by a rebuild
+            ASSERT_EQ(it->second.value(), key);
+        }
+        EXPECT_EQ(resource.allocations, 1);
+        EXPECT_EQ(map.capacity(), capacity);
+        ASSERT_EQ(map.size(), static_cast<std::size_t>(live));
+        for (int key = replacements; key < live + replacements; ++key) {
+            const Tracked* const value = map.get(key);
+            ASSERT_NE(value, nullptr) << key;
+            ASSERT_EQ(value->value(), key);
+        }
+        EXPECT_EQ(std::distance(map.begin(), map.end()), live);
+    }
+    EXPECT_EQ(resource.bytes, 0);
+}
+
+TEST_F(HashMapTest, NothingAllocatesWithinTheReservedSize) {
+    // Around the limits of each capacity: 14 of 16 slots, 26 of 32, 51 of 64, 101 of 128.
+    for (const int live : {1, 13, 14, 15, 25, 26, 27, 28, 50, 51, 52, 56, 100, 101, 102, 112}) {
+        churn<Hash<int>>(live, 2000);
+        churn<CrowdedHash>(live, 500);
+    }
+    churn<Hash<int>>(801, 20000); // the most that fit in 1024 slots
+    churn<ConstantHash>(51, 500);
+}
+
+TEST_F(HashMapTest, ArgumentMayReferToAnElementThatMovesInPlace) {
+    CountingResource resource;
+    ResourceMap<int, std::string, CrowdedHash> map(&resource);
+    map.reserve(100);
+    for (int key = 0; key < 100; ++key) {
+        map.try_emplace(key, std::string(40, static_cast<char>('a' + key % 26)));
+    }
+    const std::string text = *map.get(99);
+    for (int key = 100; key < 2000; ++key) {
+        map.erase(key - 100); // key - 1 stays: the value of the new element is a copy of it
+        ASSERT_EQ(map.try_emplace(key, *map.get(key - 1)).first->second, text);
+    }
+    EXPECT_EQ(resource.allocations, 1);
+}
+
+TEST_F(HashMapTest, ThrowingElementsAreRebuiltThroughANewBlock) {
+    HashMap<int, ThrowingMoveTracked> map;
+    map.reserve(50);
+    const std::size_t capacity = map.capacity();
+    int failures = 0;
+    for (int key = 0; key < 2000; ++key) {
+        const std::size_t before = map.size();
+        ThrowingMoveTracked::counters.throw_after = key % 40; // some rebuilds fail halfway
+        try {
+            map.try_emplace(key, key);
+        } catch (const std::runtime_error&) {
+            ++failures;
+            ASSERT_EQ(map.size(), before);
+            ThrowingMoveTracked::counters.throw_after = -1;
+            map.try_emplace(key, key);
+        }
+        ThrowingMoveTracked::counters.throw_after = -1;
+        if (key >= 40) {
+            ASSERT_EQ(map.erase(key - 40), 1U);
+        }
+        for (int present = (std::max)(0, key - 39); present <= key; ++present) {
+            ASSERT_EQ(map.get(present)->value(), present);
+        }
+    }
+    EXPECT_GT(failures, 0);
+    EXPECT_EQ(map.capacity(), capacity);
+}
+
+TEST_F(HashMapTest, TheResourceTravelsWithTheMemory) {
+    CountingResource left;
+    CountingResource right;
+    {
+        ResourceMap<int, int> a({{1, 10}, {2, 20}}, &left);
+        ResourceMap<int, int> b({{3, 30}}, &right);
+        const int before = left.allocations + right.allocations;
+        const int* const value = b.get(3);
+        a = std::move(b);
+        EXPECT_EQ(a.get(3), value);
+        EXPECT_EQ(a.get_allocator().resource(), &right);
+        EXPECT_EQ(left.bytes, 0);
+        ResourceMap<int, int> c(&left);
+        swap(a, c);
+        EXPECT_EQ(a.get_allocator().resource(), &left);
+        EXPECT_EQ(*c.get(3), 30);
+        EXPECT_EQ(left.allocations + right.allocations, before);
+
+        const ResourceMap<int, int> d = c.clone(&left);
+        EXPECT_EQ(d, c);
+        EXPECT_GT(left.bytes, 0);
+        EXPECT_EQ(c.clone().get_allocator().resource(), &right);
+        c.clear();
+        c.shrink_to_fit();
+        EXPECT_EQ(right.bytes, 0);
+        EXPECT_EQ(c.get_allocator().resource(), &right); // still, without memory
+        c[4] = 40;
+        EXPECT_GT(right.bytes, 0);
+    }
+    EXPECT_EQ(left.bytes, 0);
+    EXPECT_EQ(right.bytes, 0);
+}
+
+TEST_F(HashMapTest, OverAlignedElements) {
+    struct alignas(64) Line {
+        int values[16]; // fills the line
+    };
+    CountingResource resource;
+    {
+        ResourceMap<int, Line> map(&resource);
+        HashMap<int, Line> plain;
+        for (int i = 0; i < 200; ++i) {
+            map.try_emplace(i, Line{{i}});
+            plain.try_emplace(i, Line{{i}});
+        }
+        for (const auto& [key, line] : map) {
+            ASSERT_EQ(reinterpret_cast<std::uintptr_t>(&line) % 64, 0U);
+            ASSERT_EQ(line.values[0], key);
+        }
+        for (const auto& [key, line] : plain) {
+            ASSERT_EQ(reinterpret_cast<std::uintptr_t>(&line) % 64, 0U);
+        }
+    }
+    EXPECT_EQ(resource.bytes, 0);
+}
+
+// Random operations below the reserved size, against std::unordered_map: in-place rebuilds at
+// every load, one block for the whole run.
+TEST_F(HashMapTest, MatchesStdUnorderedMapWithoutAllocating) {
+    CountingResource resource;
+    ResourceMap<std::uint32_t, std::string> map(&resource);
+    map.reserve(400);
+    std::unordered_map<std::uint32_t, std::string> model;
+    Xoshiro256PlusPlus rng(23);
+    for (int step = 0; step < 100000; ++step) {
+        const auto key = static_cast<std::uint32_t>(uniform_below(rng, 100000));
+        if (model.size() < 400 && bernoulli(rng, 0.6)) {
+            const std::string value = std::to_string(key);
+            ASSERT_EQ(map.try_emplace(key, value).second, model.try_emplace(key, value).second);
+        } else if (!model.empty()) {
+            const std::uint32_t victim = model.begin()->first;
+            ASSERT_EQ(map.erase(victim), model.erase(victim));
+        }
+        if (step % 1000 == 0) {
+            ASSERT_EQ(map.size(), model.size());
+            for (const auto& [present, value] : model) {
+                ASSERT_NE(map.get(present), nullptr);
+                ASSERT_EQ(*map.get(present), value);
+            }
+        }
+    }
+    EXPECT_EQ(resource.allocations, 1);
+}
+
+TEST(HashSetTest, AllocatorAndClone) {
+    CountingResource resource;
+    {
+        using Set = HashSet<int, Hash<int>, std::equal_to<>, ResourceAllocator<int>>;
+        Set set(&resource);
+        set.reserve(100);
+        for (int i = 0; i < 10000; ++i) {
+            set.insert(i);
+            if (i >= 99) {
+                set.erase(i - 99);
+            }
+        }
+        EXPECT_EQ(resource.allocations, 1);
+        const Set copy = set.clone();
+        EXPECT_EQ(copy, set);
+        EXPECT_EQ(resource.allocations, 2);
+    }
+    EXPECT_EQ(resource.bytes, 0);
 }
 
 TEST(HashSetTest, InsertFindErase) {

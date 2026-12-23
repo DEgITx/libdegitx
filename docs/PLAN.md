@@ -104,7 +104,8 @@ in core: `HashMap` / `HashSet` (open addressing, control-byte groups, heterogene
 `Ewma`, `WindowedMax` / `WindowedMin`, `RateMeter`; benchmarks against `std` in
 `bench/core/hash_map_bench.cpp` and `collections_bench.cpp`; ADR 0022.
 **Stage 15 started** — the base layer of the engine dx: `Array` with an allocator in place of
-`SmallVector`, `ResourceAllocator` (ADR 0025).
+`SmallVector`, `ResourceAllocator` (ADR 0025); `HashMap` / `HashSet` with an allocator and a rebuild
+in place (ADR 0026).
 Living document — update stage status as work lands.
 
 Stage numbers are referenced by `dxdemon/docs/PLAN.md` ("needs from common"); keep them
@@ -483,9 +484,9 @@ Scoped 2026-12-23. The game engine dx replaces its own base layer with libdegitx
 the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repository. What it needs here:
 - **15a `Array`** (code complete) — `SmallVector` grown into the one growable array: N = 0, an
   allocator, no implicit copies, `append`, `erase_unordered`; `ResourceAllocator`; ADR 0025.
-- **15b `HashMap` / `HashSet`** — an allocator, a rebuild in place (no allocation after
-  `reserve(n)`, also under churn), small-table lookups not slower than dx's (4.8 against 3.1 ns
-  with 1000 keys under MSVC).
+- **15b `HashMap` / `HashSet`** (code complete) — an allocator, no implicit copies, a rebuild in
+  place (no allocation after `reserve(n)`, also under churn); the small-table lookup turned out to
+  be faster than dx's once the order of keys does not repeat; ADR 0026.
 - **15c `Error` from a string literal** without an allocation.
 - **15d** queues with an allocator, `FixedBitSet`.
 - **15e** a string with a 22-byte inline buffer and an allocator.

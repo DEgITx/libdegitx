@@ -5,8 +5,15 @@
 // pointer chase per probe cost more than the work: peer and connection tables, caches, indexes.
 //
 // The API follows std::unordered_map, with these differences:
-//   - Elements live in the table itself: insertion that grows the table moves them, and
-//     invalidates every iterator, pointer and reference. Erase invalidates only the erased one.
+//   - Elements live in the table itself: an insertion that rebuilds the table moves them and
+//     invalidates every iterator, pointer and reference. That may happen below the reserved size
+//     too, when erased slots have to be cleaned out. Erase invalidates only the erased one.
+//   - No implicit copies: clone() copies (ADR 0025).
+//   - After reserve(n), inserts and erases that keep size() within n never allocate, however many
+//     there are. This needs a key and a value whose moves are noexcept and a hasher that
+//     is; with others, cleaning out goes through a new block.
+//   - Alloc (std::allocator<std::pair<const K, V>> by default) supplies memory only and moves with
+//     the map: ResourceAllocator for a memory resource, as in Array.
 //   - erase(iterator) returns nothing (finding the next element is work most callers do not
 //     need); erase while iterating with `map.erase(it++)`, or use erase_if(map, pred).
 //   - With a transparent hasher and equality (the default for string keys: degitx::Hash and
@@ -15,8 +22,8 @@
 //     map.try_emplace(std::string_view(...)) allocate no string for a key that is present.
 //   - emplace(key, args...) is try_emplace(key, args...): nothing is constructed when the key is
 //     present. get(key) returns a pointer to the value or null, instead of at() throwing.
-//   - No bucket interface, no allocator parameter, no node handles. Size overflow is a checked
-//     failure. Iteration order is unspecified and changes when the table is rebuilt.
+//   - No bucket interface and no node handles. Size overflow is a checked failure. Iteration
+//     order is unspecified and changes when the table is rebuilt.
 //
 // Hashing: a hasher that declares `is_avalanching` (degitx::Hash does) is used as is; any other
 // (std::hash, which is the identity for integers in libstdc++) is mixed with hash_mix first.
@@ -32,6 +39,7 @@
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <tuple>
 #include <type_traits>
@@ -39,9 +47,11 @@
 
 namespace degitx {
 
-template <class K, class V, class Hasher = Hash<K>, class KeyEqual = std::equal_to<>>
+template <class K, class V, class Hasher = Hash<K>, class KeyEqual = std::equal_to<>,
+          class Alloc = std::allocator<std::pair<const K, V>>>
 class HashMap {
-    using Table = detail::hash_table::Table<detail::hash_table::MapPolicy<K, V>, Hasher, KeyEqual>;
+    using Table =
+        detail::hash_table::Table<detail::hash_table::MapPolicy<K, V>, Hasher, KeyEqual, Alloc>;
 
 public:
     using key_type = K;
@@ -51,22 +61,50 @@ public:
     using difference_type = std::ptrdiff_t;
     using hasher = Hasher;
     using key_equal = KeyEqual;
+    using allocator_type = Alloc;
     using reference = value_type&;
     using const_reference = const value_type&;
     using iterator = typename Table::iterator;
     using const_iterator = typename Table::const_iterator;
 
-    HashMap() = default;
-    explicit HashMap(size_type expected_size, const Hasher& hash = Hasher(),
-                     const KeyEqual& equal = KeyEqual())
-        : table_(hash, equal) {
+    HashMap() noexcept(std::is_nothrow_default_constructible_v<Alloc> &&
+                       std::is_nothrow_constructible_v<Table, const Alloc&>)
+        : HashMap(Alloc()) {}
+    explicit HashMap(const Alloc& allocator) noexcept(
+        std::is_nothrow_constructible_v<Table, const Alloc&>)
+        : table_(allocator) {}
+    explicit HashMap(size_type expected_size, const Alloc& allocator = Alloc())
+        : HashMap(allocator) {
         table_.reserve(expected_size);
     }
-    HashMap(std::initializer_list<value_type> values) { insert(values.begin(), values.end()); }
-    template <class InputIt>
-    HashMap(InputIt first, InputIt last) {
+    HashMap(size_type expected_size, const Hasher& hash, const KeyEqual& equal = KeyEqual(),
+            const Alloc& allocator = Alloc())
+        : table_(hash, equal, allocator) {
+        table_.reserve(expected_size);
+    }
+    HashMap(std::initializer_list<value_type> values, const Alloc& allocator = Alloc())
+        : HashMap(allocator) {
+        insert(values.begin(), values.end());
+    }
+    template <std::input_iterator InputIt>
+    HashMap(InputIt first, InputIt last, const Alloc& allocator = Alloc()) : HashMap(allocator) {
         insert(first, last);
     }
+
+    HashMap(const HashMap&) = delete; // clone() copies
+    HashMap& operator=(const HashMap&) = delete;
+    // By pointer, never element by element; the source is left empty.
+    HashMap(HashMap&&) noexcept = default;
+    HashMap& operator=(HashMap&&) noexcept = default;
+    ~HashMap() = default;
+
+    // A copy with the same capacity, from the allocator of this map or from `allocator`.
+    [[nodiscard]] HashMap clone() const { return clone(table_.allocator()); }
+    [[nodiscard]] HashMap clone(const Alloc& allocator) const {
+        return HashMap(Table(table_, allocator));
+    }
+
+    [[nodiscard]] Alloc get_allocator() const noexcept { return table_.allocator(); }
 
     // --- Iteration ----------------------------------------------------------------------------
 
@@ -84,7 +122,7 @@ public:
     // Slots: a power of two (or 0), of which up to 7/8 hold elements.
     [[nodiscard]] size_type capacity() const noexcept { return table_.capacity(); }
     [[nodiscard]] static constexpr size_type max_size() noexcept { return Table::max_size(); }
-    // Makes room for `count` elements in total without a rebuild.
+    // Makes room for `count` elements in total (see the header comment).
     void reserve(size_type count) { table_.reserve(count); }
     void shrink_to_fit() { table_.shrink_to_fit(); }
 
@@ -243,6 +281,8 @@ public:
     }
 
 private:
+    explicit HashMap(Table&& table) noexcept : table_(std::move(table)) {}
+
     template <class KArg, class... Args>
     std::pair<iterator, bool> emplace_key(KArg&& key, Args&&... args) {
         return table_.find_or_construct(key, [&](value_type* slot) {

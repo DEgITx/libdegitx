@@ -14,8 +14,10 @@
 // passed this group), otherwise kDeleted (a tombstone, reused by later inserts). Once a group
 // has no empty slot it never gets one back until the table is rebuilt; that is what keeps the
 // rule sound. The table is rebuilt when inserts have used up 7/8 of the slots, counting
-// tombstones: at the same capacity when most of the used slots are tombstones, at twice the
-// capacity otherwise.
+// tombstones: at twice the capacity when more than 25/32 of the slots hold elements, otherwise at
+// the same capacity, in place and without the allocator (ADR 0026). reserve(n) keeps n elements
+// under 25/32, so no number of inserts and erases allocates after it. The 3/32 of the slots
+// between the two limits are the least such a rebuild frees, which bounds its cost per insert.
 //
 // After the control bytes come 16 bytes of kSentinel, so iteration can scan by groups and stop
 // at end() without a bounds check. An empty table owns no memory: its control bytes point at a
@@ -242,12 +244,14 @@ struct SetPolicy {
     using key_type = K;
     using value_type = K;
 
+    static constexpr bool kNothrowTransfer = std::is_nothrow_move_constructible_v<K>;
+
     // Called on stored elements only.
     // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
     [[nodiscard]] static const K& key(const K& value) noexcept { return value; }
 
     static void transfer(K* target, K* source) {
-        if constexpr (std::is_nothrow_move_constructible_v<K> || !std::is_copy_constructible_v<K>) {
+        if constexpr (kNothrowTransfer || !std::is_copy_constructible_v<K>) {
             std::construct_at(target, std::move(*source));
         } else {
             std::construct_at(target, std::as_const(*source));
@@ -261,12 +265,13 @@ struct MapPolicy {
     using mapped_type = V;
     using value_type = std::pair<const K, V>;
 
+    static constexpr bool kNothrowTransfer =
+        std::is_nothrow_move_constructible_v<K> && std::is_nothrow_move_constructible_v<V>;
+
     [[nodiscard]] static const K& key(const value_type& value) noexcept { return value.first; }
 
     static void transfer(value_type* target, value_type* source) {
-        if constexpr ((std::is_nothrow_move_constructible_v<K> &&
-                       std::is_nothrow_move_constructible_v<V>) ||
-                      !std::is_copy_constructible_v<value_type>) {
+        if constexpr (kNothrowTransfer || !std::is_copy_constructible_v<value_type>) {
             // The source is destroyed right after this, as with a std node handle's key(): moving
             // from the const key is what keeps a rebuild from copying every std::string key.
             std::construct_at(target, std::piecewise_construct,
@@ -321,7 +326,7 @@ public:
 private:
     template <class, class>
     friend class Iterator;
-    template <class, class, class>
+    template <class, class, class, class>
     friend class Table;
 
     struct NoSkip {};
@@ -345,8 +350,10 @@ private:
 
 // --- Table ------------------------------------------------------------------------------------
 
-template <class Policy, class Hasher, class KeyEqual>
+template <class Policy, class Hasher, class KeyEqual, class Alloc>
 class Table {
+    using AllocTraits = std::allocator_traits<Alloc>;
+
 public:
     using key_type = typename Policy::key_type;
     using value_type = typename Policy::value_type;
@@ -354,6 +361,13 @@ public:
 
     static_assert(std::is_nothrow_destructible_v<value_type>,
                   "hash table elements must not throw on destruction");
+    static_assert(std::is_same_v<typename AllocTraits::value_type, value_type> &&
+                      std::is_same_v<typename AllocTraits::pointer, value_type*>,
+                  "the allocator must hand out value_type* (std::pair<const K, V>* for a map)");
+    static_assert(AllocTraits::propagate_on_container_move_assignment::value ||
+                      AllocTraits::is_always_equal::value,
+                  "the allocator must move with the table (ResourceAllocator instead of "
+                  "std::pmr::polymorphic_allocator), or a move would copy the elements");
 
     // Lookups by any type the hasher and the equality accept, without converting to key_type.
     static constexpr bool kTransparent = requires {
@@ -363,18 +377,27 @@ public:
     // The hasher spreads its output over all bits (degitx::Hash, rapidhash): used as is.
     // Otherwise (std::hash is the identity for integers in libstdc++) it is mixed first.
     static constexpr bool kAvalanching = requires { typename Hasher::is_avalanching; };
+    // A rebuild in place cannot be undone halfway, so nothing in it may throw. Otherwise a rebuild
+    // at the same capacity goes through a new block.
+    static constexpr bool kRebuildsInPlace =
+        Policy::kNothrowTransfer &&
+        noexcept(std::declval<const Hasher&>()(std::declval<const key_type&>()));
 
-    Table() noexcept(std::is_nothrow_default_constructible_v<Hasher> &&
-                     std::is_nothrow_default_constructible_v<KeyEqual>) = default;
+    explicit Table(const Alloc& allocator) noexcept(
+        std::is_nothrow_default_constructible_v<Hasher> &&
+        std::is_nothrow_default_constructible_v<KeyEqual>)
+        : alloc_(allocator) {}
 
-    Table(const Hasher& hasher, const KeyEqual& equal) : hasher_(hasher), equal_(equal) {}
+    Table(const Hasher& hasher, const KeyEqual& equal, const Alloc& allocator)
+        : hasher_(hasher), equal_(equal), alloc_(allocator) {}
 
-    // Same capacity and layout as `other`, the elements copied in place.
-    Table(const Table& other) : hasher_(other.hasher_), equal_(other.equal_) {
+    // A copy with the capacity and layout of `other`, the elements copied in place.
+    Table(const Table& other, const Alloc& allocator)
+        : hasher_(other.hasher_), equal_(other.equal_), alloc_(allocator) {
         if (other.size_ == 0) {
             return;
         }
-        Block block(other.capacity_);
+        Block block(alloc_, other.capacity_);
         std::memcpy(block.ctrl, other.ctrl_, other.capacity_ + kGroupWidth);
         std::size_t copied = 0;
         auto undo = ScopeExit{[&]() noexcept {
@@ -398,18 +421,15 @@ public:
     Table(Table&& other) noexcept
         : hasher_(std::move(other.hasher_)),
           equal_(std::move(other.equal_)),
+          alloc_(other.alloc_),
           ctrl_(std::exchange(other.ctrl_, empty_ctrl())),
           slots_(std::exchange(other.slots_, nullptr)),
           capacity_(std::exchange(other.capacity_, 0)),
           size_(std::exchange(other.size_, 0)),
           growth_left_(std::exchange(other.growth_left_, 0)) {}
 
-    Table& operator=(const Table& other) {
-        if (this != &other) {
-            Table(other).swap(*this);
-        }
-        return *this;
-    }
+    Table(const Table&) = delete;
+    Table& operator=(const Table&) = delete;
     Table& operator=(Table&& other) noexcept {
         if (this != &other) {
             Table(std::move(other)).swap(*this);
@@ -445,7 +465,8 @@ public:
     [[nodiscard]] size_type capacity() const noexcept { return capacity_; }
     [[nodiscard]] static constexpr size_type max_size() noexcept { return max_load(kMaxCapacity); }
 
-    // Makes room for `count` elements in total without a rebuild.
+    // Makes room for `count` elements in total: until there are more, inserts do not allocate, no
+    // matter how many erases come between them (if kRebuildsInPlace).
     void reserve(size_type count) {
         const size_type needed = capacity_for(count);
         if (needed > capacity_) {
@@ -453,7 +474,8 @@ public:
         }
     }
 
-    // Rebuilds at the smallest capacity that holds the elements; an empty table frees its memory.
+    // Rebuilds at the capacity reserve(size()) would choose, if that is smaller; an empty table
+    // frees its memory.
     void shrink_to_fit() {
         if (size_ == 0) {
             const Table released(std::move(*this)); // takes the block and frees it
@@ -543,9 +565,7 @@ public:
         }
         // A tombstone can always be reused; an empty slot needs room under the load limit.
         if (target == kNone || (ctrl_[target] == kEmpty && growth_left_ == 0)) {
-            // The new element is built in the new block before the others move, because the
-            // constructor arguments may refer to them.
-            target = rebuild(grown_capacity(), hash, &construct);
+            target = construct_and_rebuild(target, hash, construct);
             --growth_left_;
             ++size_;
             return {iterator_at(slots_ + target), true};
@@ -612,6 +632,7 @@ public:
         using std::swap;
         swap(hasher_, other.hasher_);
         swap(equal_, other.equal_);
+        swap(alloc_, other.alloc_);
         swap(ctrl_, other.ctrl_);
         swap(slots_, other.slots_);
         swap(capacity_, other.capacity_);
@@ -621,6 +642,7 @@ public:
 
     [[nodiscard]] const Hasher& hasher() const noexcept { return hasher_; }
     [[nodiscard]] const KeyEqual& key_equal() const noexcept { return equal_; }
+    [[nodiscard]] const Alloc& allocator() const noexcept { return alloc_; }
 
     // The index of a slot, or capacity() (end) for null.
     [[nodiscard]] std::size_t index_or_end(const value_type* slot) const noexcept {
@@ -658,26 +680,44 @@ private:
         return capacity - (capacity / 8);
     }
 
+    // The most elements with which a full table is rebuilt at the same capacity. One group never
+    // has tombstones (an erase there finds an empty slot), so with 14 elements it always grows.
+    [[nodiscard]] static constexpr size_type steady_load(size_type capacity) noexcept {
+        return capacity == kGroupWidth ? max_load(capacity) - 1 : capacity / 32 * 25;
+    }
+
+    // The least capacity at which up to `count` elements come and go without the table growing:
+    // the insert that makes them `count` finds count - 1.
     [[nodiscard]] static size_type capacity_for(size_type count) {
         if (count == 0) {
             return 0;
         }
         DEGITX_CHECK_MSG(count <= max_size(), "hash table: {} elements exceed max_size()", count);
         size_type capacity = kGroupWidth;
-        while (max_load(capacity) < count) {
+        while (steady_load(capacity) < count - 1 && capacity < kMaxCapacity) {
             capacity *= 2;
         }
         return capacity;
     }
 
+    // What the allocator is asked for: the alignment of the slots, and that of a group where
+    // plain operator new gives it anyway.
+    static constexpr std::size_t kBlockAlignment =
+        (std::max)(alignof(value_type),
+                   (std::min)(kGroupWidth, std::size_t{__STDCPP_DEFAULT_NEW_ALIGNMENT__}));
+    struct alignas(kBlockAlignment) Unit {
+        std::byte bytes[kBlockAlignment];
+    };
+    using UnitAlloc = typename AllocTraits::template rebind_alloc<Unit>;
+    using UnitTraits = std::allocator_traits<UnitAlloc>;
+
     // One allocation: the slots, then the control bytes and the sentinel group.
     struct Block {
-        explicit Block(std::size_t slot_count)
-            : bytes(byte_size(slot_count)),
-              memory(allocate_bytes(bytes)),
-              slots(static_cast<value_type*>(memory)),
-              ctrl(reinterpret_cast<Ctrl*>(static_cast<std::byte*>(memory) +
-                                           ctrl_offset(slot_count))),
+        Block(const Alloc& allocator, std::size_t slot_count)
+            : alloc(allocator),
+              memory(UnitTraits::allocate(alloc, unit_count(slot_count))),
+              slots(reinterpret_cast<value_type*>(memory)),
+              ctrl(reinterpret_cast<Ctrl*>(memory) + ctrl_offset(slot_count)),
               capacity(slot_count) {}
         Block(const Block&) = delete;
         Block& operator=(const Block&) = delete;
@@ -685,39 +725,24 @@ private:
         Block& operator=(Block&&) = delete;
         ~Block() {
             if (memory != nullptr) {
-                deallocate_bytes(memory);
+                UnitTraits::deallocate(alloc, memory, unit_count(capacity));
             }
         }
 
-        std::size_t bytes;
-        void* memory;
+        DEGITX_NO_UNIQUE_ADDRESS UnitAlloc alloc;
+        Unit* memory;
         value_type* slots;
         Ctrl* ctrl;
         std::size_t capacity;
     };
 
-    [[nodiscard]] static void* allocate_bytes(std::size_t bytes) {
-        if constexpr (kSlotAlignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) {
-            return ::operator new(bytes, std::align_val_t{kSlotAlignment});
-        } else {
-            return ::operator new(bytes);
-        }
-    }
-    // Unsized: sized deallocation is off by default in some toolchains (Clang for MinGW).
-    static void deallocate_bytes(void* memory) noexcept {
-        if constexpr (kSlotAlignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) {
-            ::operator delete(memory, std::align_val_t{kSlotAlignment});
-        } else {
-            ::operator delete(memory);
-        }
-    }
-
     [[nodiscard]] static constexpr std::size_t ctrl_offset(std::size_t capacity) noexcept {
         const std::size_t slot_bytes = capacity * sizeof(value_type);
         return (slot_bytes + kGroupWidth - 1) & ~(kGroupWidth - 1);
     }
-    [[nodiscard]] static constexpr std::size_t byte_size(std::size_t capacity) noexcept {
-        return ctrl_offset(capacity) + capacity + kGroupWidth;
+    [[nodiscard]] static constexpr std::size_t unit_count(std::size_t capacity) noexcept {
+        const std::size_t bytes = ctrl_offset(capacity) + capacity + kGroupWidth;
+        return (bytes + sizeof(Unit) - 1) / sizeof(Unit);
     }
 
     // Takes over a block whose control bytes are set up.
@@ -730,7 +755,8 @@ private:
 
     void deallocate() noexcept {
         if (capacity_ != 0) {
-            deallocate_bytes(slots_);
+            UnitAlloc alloc(alloc_);
+            UnitTraits::deallocate(alloc, reinterpret_cast<Unit*>(slots_), unit_count(capacity_));
         }
     }
 
@@ -786,16 +812,73 @@ private:
         }
     }
 
-    // The capacity of the next rebuild when the load limit is reached.
-    [[nodiscard]] std::size_t grown_capacity() const {
+    // Builds a new element when the load limit is reached; returns its slot in the rebuilt table.
+    // The element is built before the others move, because the constructor arguments may refer to
+    // them. `target` is the empty slot the probe found (kNone without memory). The caller accounts
+    // for the new element.
+    template <class Construct>
+    DEGITX_NOINLINE std::size_t construct_and_rebuild(std::size_t target, std::uint64_t hash,
+                                                      const Construct& construct) {
         if (capacity_ == 0) {
-            return kGroupWidth;
+            return rebuild(kGroupWidth, hash, &construct);
         }
-        if (size_ * 32 <= capacity_ * 25) {
-            return capacity_; // mostly tombstones: clean them out at the same size
+        if (size_ > steady_load(capacity_)) {
+            DEGITX_CHECK_MSG(capacity_ < kMaxCapacity, "hash table: size overflow");
+            return rebuild(capacity_ * 2, hash, &construct);
         }
-        DEGITX_CHECK_MSG(capacity_ < kMaxCapacity, "hash table: size overflow");
-        return capacity_ * 2;
+        if constexpr (kRebuildsInPlace) {
+            // One slot over the load limit for a moment: an eighth of the slots is still empty.
+            construct(slots_ + target);
+            ctrl_[target] = h2_of(hash);
+            return rebuild_in_place(target);
+        } else {
+            return rebuild(capacity_, hash, &construct);
+        }
+    }
+
+    // Cleans out the tombstones without a second block. Every element is first marked kDeleted
+    // ("not placed yet") and every free slot kEmpty; then each one goes to the first slot on its
+    // probe sequence that is free or not placed yet. If that is in the group where the element is,
+    // it stays; if the slot is empty, it moves there; if another element waits there, the two
+    // change places and the one that came here is next. Every step places one element for good,
+    // and an element passes only groups full of placed ones, so the lookup rule holds.
+    // `tracked` is the slot of the element just inserted; returns where it ended up.
+    std::size_t rebuild_in_place(std::size_t tracked) noexcept {
+        for (std::size_t i = 0; i < capacity_; ++i) {
+            ctrl_[i] = ctrl_[i] >= 0 ? kDeleted : kEmpty;
+        }
+        for (std::size_t i = 0; i < capacity_; ++i) {
+            while (ctrl_[i] == kDeleted) {
+                const std::uint64_t hash = hash_of(Policy::key(slots_[i]));
+                const std::size_t to = find_free(ctrl_, capacity_, hash);
+                if (to / kGroupWidth == i / kGroupWidth) {
+                    ctrl_[i] = h2_of(hash);
+                    break;
+                }
+                // Nothing moves into the group of the new element: it had an empty slot, so it was
+                // never full since the last rebuild and no probe sequence went past it.
+                DEGITX_ASSERT(tracked != to);
+                tracked = tracked == i ? to : tracked;
+                if (ctrl_[to] == kEmpty) {
+                    relocate(slots_ + to, slots_ + i);
+                    ctrl_[i] = kEmpty;
+                } else {
+                    alignas(value_type) std::byte storage[sizeof(value_type)];
+                    auto* const spare = reinterpret_cast<value_type*>(&storage);
+                    relocate(spare, slots_ + to);
+                    relocate(slots_ + to, slots_ + i);
+                    relocate(slots_ + i, spare);
+                }
+                ctrl_[to] = h2_of(hash);
+            }
+        }
+        growth_left_ = max_load(capacity_) - size_;
+        return tracked;
+    }
+
+    static void relocate(value_type* target, value_type* source) noexcept {
+        Policy::transfer(target, source);
+        std::destroy_at(source);
     }
 
     struct NoElement {
@@ -812,11 +895,10 @@ private:
     // Strong exception guarantee: elements are moved only when that cannot throw, otherwise
     // copied, so the old block is intact until the end. The caller accounts for the new element.
     template <class Construct>
-    DEGITX_NOINLINE std::size_t rebuild(std::size_t capacity, std::uint64_t hash,
-                                        const Construct* construct) {
+    std::size_t rebuild(std::size_t capacity, std::uint64_t hash, const Construct* construct) {
         DEGITX_CHECK_MSG(capacity <= kMaxCapacity, "hash table: {} slots exceed the maximum",
                          capacity);
-        Block block(capacity);
+        Block block(alloc_, capacity);
         std::memset(block.ctrl, static_cast<std::uint8_t>(kEmpty), capacity);
         std::memset(block.ctrl + capacity, static_cast<std::uint8_t>(kSentinel), kGroupWidth);
         const std::size_t target = [&] {
@@ -854,6 +936,7 @@ private:
 
     DEGITX_NO_UNIQUE_ADDRESS Hasher hasher_{};
     DEGITX_NO_UNIQUE_ADDRESS KeyEqual equal_{};
+    DEGITX_NO_UNIQUE_ADDRESS Alloc alloc_;
     Ctrl* ctrl_ = empty_ctrl();
     value_type* slots_ = nullptr;
     std::size_t capacity_ = 0;

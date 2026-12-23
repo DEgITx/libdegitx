@@ -2,6 +2,7 @@
 #include <degitx/core/resource_allocator.hpp>
 
 #include <gtest/gtest.h>
+#include <support/counting_resource.hpp>
 #include <support/tracked.hpp>
 
 #include <compare>
@@ -9,7 +10,6 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
-#include <memory_resource>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -25,6 +25,7 @@
 namespace degitx {
 namespace {
 
+using test::CountingResource;
 using test::ThrowingMoveTracked;
 using test::Tracked;
 
@@ -561,26 +562,6 @@ TEST_F(ArrayTest, EraseUnordered) {
 }
 
 // --- Allocators ------------------------------------------------------------------------------
-
-class CountingResource final : public std::pmr::memory_resource {
-public:
-    int allocations = 0;
-    std::ptrdiff_t bytes = 0;
-
-private:
-    void* do_allocate(std::size_t size, std::size_t alignment) override {
-        ++allocations;
-        bytes += static_cast<std::ptrdiff_t>(size);
-        return std::pmr::new_delete_resource()->allocate(size, alignment);
-    }
-    void do_deallocate(void* memory, std::size_t size, std::size_t alignment) override {
-        bytes -= static_cast<std::ptrdiff_t>(size);
-        std::pmr::new_delete_resource()->deallocate(memory, size, alignment);
-    }
-    [[nodiscard]] bool do_is_equal(const memory_resource& other) const noexcept override {
-        return this == &other;
-    }
-};
 
 template <class T, std::size_t N = 0>
 using ResourceArray = Array<T, N, ResourceAllocator<T>>;

@@ -17,15 +17,18 @@
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
 
 namespace degitx {
 
-template <class K, class Hasher = Hash<K>, class KeyEqual = std::equal_to<>>
+template <class K, class Hasher = Hash<K>, class KeyEqual = std::equal_to<>,
+          class Alloc = std::allocator<K>>
 class HashSet {
-    using Table = detail::hash_table::Table<detail::hash_table::SetPolicy<K>, Hasher, KeyEqual>;
+    using Table =
+        detail::hash_table::Table<detail::hash_table::SetPolicy<K>, Hasher, KeyEqual, Alloc>;
 
 public:
     using key_type = K;
@@ -34,22 +37,50 @@ public:
     using difference_type = std::ptrdiff_t;
     using hasher = Hasher;
     using key_equal = KeyEqual;
+    using allocator_type = Alloc;
     using reference = const K&;
     using const_reference = const K&;
     using iterator = typename Table::const_iterator;
     using const_iterator = typename Table::const_iterator;
 
-    HashSet() = default;
-    explicit HashSet(size_type expected_size, const Hasher& hash = Hasher(),
-                     const KeyEqual& equal = KeyEqual())
-        : table_(hash, equal) {
+    HashSet() noexcept(std::is_nothrow_default_constructible_v<Alloc> &&
+                       std::is_nothrow_constructible_v<Table, const Alloc&>)
+        : HashSet(Alloc()) {}
+    explicit HashSet(const Alloc& allocator) noexcept(
+        std::is_nothrow_constructible_v<Table, const Alloc&>)
+        : table_(allocator) {}
+    explicit HashSet(size_type expected_size, const Alloc& allocator = Alloc())
+        : HashSet(allocator) {
         table_.reserve(expected_size);
     }
-    HashSet(std::initializer_list<K> values) { insert(values.begin(), values.end()); }
-    template <class InputIt>
-    HashSet(InputIt first, InputIt last) {
+    HashSet(size_type expected_size, const Hasher& hash, const KeyEqual& equal = KeyEqual(),
+            const Alloc& allocator = Alloc())
+        : table_(hash, equal, allocator) {
+        table_.reserve(expected_size);
+    }
+    HashSet(std::initializer_list<K> values, const Alloc& allocator = Alloc())
+        : HashSet(allocator) {
+        insert(values.begin(), values.end());
+    }
+    template <std::input_iterator InputIt>
+    HashSet(InputIt first, InputIt last, const Alloc& allocator = Alloc()) : HashSet(allocator) {
         insert(first, last);
     }
+
+    HashSet(const HashSet&) = delete; // clone() copies
+    HashSet& operator=(const HashSet&) = delete;
+    // By pointer, never element by element; the source is left empty.
+    HashSet(HashSet&&) noexcept = default;
+    HashSet& operator=(HashSet&&) noexcept = default;
+    ~HashSet() = default;
+
+    // A copy with the same capacity, from the allocator of this set or from `allocator`.
+    [[nodiscard]] HashSet clone() const { return clone(table_.allocator()); }
+    [[nodiscard]] HashSet clone(const Alloc& allocator) const {
+        return HashSet(Table(table_, allocator));
+    }
+
+    [[nodiscard]] Alloc get_allocator() const noexcept { return table_.allocator(); }
 
     // --- Iteration ----------------------------------------------------------------------------
 
@@ -147,6 +178,8 @@ public:
     }
 
 private:
+    explicit HashSet(Table&& table) noexcept : table_(std::move(table)) {}
+
     template <class KArg>
     std::pair<const_iterator, bool> insert_key(KArg&& key) {
         const auto [it, inserted] = table_.find_or_construct(

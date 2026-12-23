@@ -107,6 +107,33 @@ void BM_IntLookupHitShuffled(benchmark::State& state) {
 BENCHMARK(BM_IntLookupHitShuffled<StdIntMap>)->Arg(1000)->Arg(1000000);
 BENCHMARK(BM_IntLookupHitShuffled<OurIntMap>)->Arg(1000)->Arg(1000000);
 
+// Lookups in an order the branch predictor cannot learn. The benchmarks above go through the same
+// 1000 keys over and over, and the CPU remembers which bucket or probe each one takes: a table with
+// a branch per slot looks faster there than it is (ADR 0026).
+template <class Map>
+void BM_IntLookupHitRandom(benchmark::State& state) {
+    const auto keys = random_keys(static_cast<std::size_t>(state.range(0)), 2);
+    Map map;
+    for (const std::uint64_t key : keys) {
+        map[key] = key;
+    }
+    degitx::Xoshiro256PlusPlus rng(13);
+    std::vector<std::uint64_t> order(1 << 16);
+    for (auto& key : order) {
+        key = keys[degitx::uniform_below(rng, keys.size())];
+    }
+    std::size_t i = 0;
+    std::uint64_t sum = 0;
+    for (auto _ : state) {
+        sum += map.find(order[i])->second;
+        i = (i + 1) & 0xffff;
+    }
+    benchmark::DoNotOptimize(sum);
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_IntLookupHitRandom<StdIntMap>)->Arg(14)->Arg(1000)->Arg(100000);
+BENCHMARK(BM_IntLookupHitRandom<OurIntMap>)->Arg(14)->Arg(1000)->Arg(100000);
+
 template <class Map>
 void BM_IntLookupMiss(benchmark::State& state) {
     const auto keys = random_keys(static_cast<std::size_t>(state.range(0)), 3);
@@ -147,8 +174,9 @@ void BM_IntChurn(benchmark::State& state) {
     benchmark::DoNotOptimize(map.size());
     state.SetItemsProcessed(state.iterations());
 }
-BENCHMARK(BM_IntChurn<StdIntMap>)->Arg(1000)->Arg(30000);
-BENCHMARK(BM_IntChurn<OurIntMap>)->Arg(1000)->Arg(30000);
+// 768 and 12288 are 3/4 of our slots: tombstones are cleaned out often.
+BENCHMARK(BM_IntChurn<StdIntMap>)->Arg(768)->Arg(1000)->Arg(12288)->Arg(30000);
+BENCHMARK(BM_IntChurn<OurIntMap>)->Arg(768)->Arg(1000)->Arg(12288)->Arg(30000);
 
 template <class Map>
 void BM_IntIterate(benchmark::State& state) {
