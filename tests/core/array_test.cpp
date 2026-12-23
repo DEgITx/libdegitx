@@ -1,16 +1,21 @@
-#include <degitx/core/small_vector.hpp>
+#include <degitx/core/array.hpp>
+#include <degitx/core/resource_allocator.hpp>
 
 #include <gtest/gtest.h>
 #include <support/tracked.hpp>
 
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <memory_resource>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -23,8 +28,8 @@ namespace {
 using test::ThrowingMoveTracked;
 using test::Tracked;
 
-template <class T, std::size_t N>
-std::vector<int> values(const SmallVector<T, N>& v) {
+template <class T, std::size_t N, class Alloc>
+std::vector<int> values(const Array<T, N, Alloc>& v) {
     std::vector<int> out;
     for (const auto& e : v) {
         if constexpr (std::is_same_v<T, int>) {
@@ -36,7 +41,7 @@ std::vector<int> values(const SmallVector<T, N>& v) {
     return out;
 }
 
-class SmallVectorTest : public ::testing::Test {
+class ArrayTest : public ::testing::Test {
 protected:
     void SetUp() override {
         Tracked::reset();
@@ -50,18 +55,18 @@ protected:
 
 // --- Construction and storage --------------------------------------------------------------
 
-TEST_F(SmallVectorTest, DefaultIsEmptyAndInline) {
-    const SmallVector<int, 4> v;
+TEST_F(ArrayTest, DefaultIsEmptyAndInline) {
+    const Array<int, 4> v;
     EXPECT_TRUE(v.empty());
     EXPECT_EQ(v.size(), 0U);
     EXPECT_EQ(v.capacity(), 4U);
     EXPECT_TRUE(v.is_inline());
     EXPECT_EQ(v.begin(), v.end());
-    EXPECT_EQ((SmallVector<int, 4>::inline_capacity()), 4U);
+    EXPECT_EQ((Array<int, 4>::inline_capacity()), 4U);
 }
 
-TEST_F(SmallVectorTest, StaysInlineUpToNThenMovesToHeap) {
-    SmallVector<int, 4> v;
+TEST_F(ArrayTest, StaysInlineUpToNThenMovesToHeap) {
+    Array<int, 4> v;
     for (int i = 0; i < 4; ++i) {
         v.push_back(i);
     }
@@ -72,38 +77,37 @@ TEST_F(SmallVectorTest, StaysInlineUpToNThenMovesToHeap) {
     EXPECT_EQ(values(v), (std::vector<int>{0, 1, 2, 3, 4}));
 }
 
-TEST_F(SmallVectorTest, Constructors) {
-    const SmallVector<int, 2> counted(3);
+TEST_F(ArrayTest, Constructors) {
+    const Array<int, 2> counted(3);
     EXPECT_EQ(values(counted), (std::vector<int>{0, 0, 0}));
 
-    const SmallVector<int, 2> filled(3, 7);
+    const Array<int, 2> filled(3, 7);
     EXPECT_EQ(values(filled), (std::vector<int>{7, 7, 7}));
 
-    const SmallVector<int, 4> list{1, 2, 3};
+    const Array<int, 4> list{1, 2, 3};
     EXPECT_EQ(values(list), (std::vector<int>{1, 2, 3}));
 
     const std::vector<int> source{4, 5, 6, 7, 8};
-    const SmallVector<int, 2> ranged(source.begin(), source.end());
+    const Array<int, 2> ranged(source.begin(), source.end());
     EXPECT_EQ(values(ranged), source);
 
     std::istringstream input("9 10 11");
-    const SmallVector<int, 2> streamed(std::istream_iterator<int>{input},
-                                       std::istream_iterator<int>{});
+    const Array<int, 2> streamed(std::istream_iterator<int>{input}, std::istream_iterator<int>{});
     EXPECT_EQ(values(streamed), (std::vector<int>{9, 10, 11}));
 }
 
-TEST_F(SmallVectorTest, ConvertsToSpan) {
-    SmallVector<int, 4> v{1, 2, 3};
+TEST_F(ArrayTest, ConvertsToSpan) {
+    Array<int, 4> v{1, 2, 3};
     const std::span<const int> view = v;
     EXPECT_EQ(view.size(), 3U);
     EXPECT_EQ(view.data(), v.data());
 }
 
-TEST_F(SmallVectorTest, OverAlignedElements) {
+TEST_F(ArrayTest, OverAlignedElements) {
     struct alignas(64) Wide {
         int value = 0;
     };
-    SmallVector<Wide, 2> v(2);
+    Array<Wide, 2> v(2);
     EXPECT_EQ(reinterpret_cast<std::uintptr_t>(v.data()) % 64, 0U);
     v.resize(5);
     EXPECT_FALSE(v.is_inline());
@@ -112,64 +116,63 @@ TEST_F(SmallVectorTest, OverAlignedElements) {
 
 // --- Copy and move -------------------------------------------------------------------------
 
-TEST_F(SmallVectorTest, CopyInlineAndHeap) {
-    SmallVector<Tracked, 2> inline_vector;
-    inline_vector.emplace_back(1);
-    SmallVector<Tracked, 2> heap_vector;
+static_assert(!std::is_copy_constructible_v<Array<int>>);
+static_assert(!std::is_copy_assignable_v<Array<int, 4>>);
+static_assert(std::is_nothrow_move_constructible_v<Array<ThrowingMoveTracked>>);
+static_assert(!std::is_nothrow_move_constructible_v<Array<ThrowingMoveTracked, 2>>);
+
+TEST_F(ArrayTest, CloneCopiesInlineAndHeap) {
+    Array<Tracked, 2> inline_array;
+    inline_array.emplace_back(1);
+    Array<Tracked, 2> heap_array;
     for (int i = 0; i < 5; ++i) {
-        heap_vector.emplace_back(i);
+        heap_array.emplace_back(i);
     }
 
-    const SmallVector<Tracked, 2> a(inline_vector);
-    const SmallVector<Tracked, 2> b(heap_vector);
+    const Array<Tracked, 2> a = inline_array.clone();
+    const Array<Tracked, 2> b = heap_array.clone();
+    EXPECT_TRUE(a.is_inline());
     EXPECT_EQ(values(a), (std::vector<int>{1}));
-    EXPECT_EQ(values(b), (std::vector<int>{0, 1, 2, 3, 4}));
-
-    SmallVector<Tracked, 2> c;
-    c = heap_vector;
-    EXPECT_EQ(values(c), values(heap_vector));
-    c = inline_vector; // shrinks, keeps the heap block
-    EXPECT_EQ(values(c), (std::vector<int>{1}));
-
-    auto& self = c;
-    c = self;
-    EXPECT_EQ(values(c), (std::vector<int>{1}));
+    EXPECT_EQ(b.capacity(), 5U);
+    EXPECT_NE(b.data(), heap_array.data());
+    EXPECT_EQ(values(b), values(heap_array));
+    EXPECT_TRUE(Array<Tracked>().clone().empty());
 }
 
-TEST_F(SmallVectorTest, MoveFromHeapStealsTheBlock) {
-    SmallVector<Tracked, 2> source;
+TEST_F(ArrayTest, MoveFromHeapStealsTheBlock) {
+    Array<Tracked, 2> source;
     for (int i = 0; i < 5; ++i) {
         source.emplace_back(i);
     }
     const Tracked* block = source.data();
     const int moves_before = Tracked::counters.moved;
 
-    SmallVector<Tracked, 2> target(std::move(source));
+    Array<Tracked, 2> target(std::move(source));
     EXPECT_EQ(target.data(), block);
     EXPECT_EQ(Tracked::counters.moved, moves_before);
     EXPECT_EQ(values(target), (std::vector<int>{0, 1, 2, 3, 4}));
     EXPECT_TRUE(source.empty()); // NOLINT(bugprone-use-after-move): moved-from state is specified
     EXPECT_TRUE(source.is_inline());
 
-    SmallVector<Tracked, 2> assigned;
+    Array<Tracked, 2> assigned;
     assigned.emplace_back(9);
     assigned = std::move(target);
     EXPECT_EQ(assigned.data(), block);
     EXPECT_TRUE(target.empty()); // NOLINT(bugprone-use-after-move)
 }
 
-TEST_F(SmallVectorTest, MoveFromInlineMovesElements) {
-    SmallVector<Tracked, 4> source;
+TEST_F(ArrayTest, MoveFromInlineMovesElements) {
+    Array<Tracked, 4> source;
     source.emplace_back(1);
     source.emplace_back(2);
 
-    SmallVector<Tracked, 4> target(std::move(source));
+    Array<Tracked, 4> target(std::move(source));
     EXPECT_TRUE(target.is_inline());
     EXPECT_EQ(values(target), (std::vector<int>{1, 2}));
     EXPECT_TRUE(source.empty()); // NOLINT(bugprone-use-after-move)
 
     // Into a heap-backed vector: the block is kept and reused.
-    SmallVector<Tracked, 4> heap;
+    Array<Tracked, 4> heap;
     for (int i = 0; i < 6; ++i) {
         heap.emplace_back(i);
     }
@@ -182,13 +185,13 @@ TEST_F(SmallVectorTest, MoveFromInlineMovesElements) {
     EXPECT_EQ(values(heap), (std::vector<int>{1, 2}));
 }
 
-TEST_F(SmallVectorTest, MoveAssignmentNeedsNoElementAssignment) {
+TEST_F(ArrayTest, MoveAssignmentNeedsNoElementAssignment) {
     struct Constant {
         const int value;
     };
-    SmallVector<Constant, 2> a;
+    Array<Constant, 2> a;
     a.emplace_back(1);
-    SmallVector<Constant, 2> b;
+    Array<Constant, 2> b;
     b.emplace_back(2);
     b.emplace_back(3);
     a = std::move(b);
@@ -196,9 +199,9 @@ TEST_F(SmallVectorTest, MoveAssignmentNeedsNoElementAssignment) {
     EXPECT_EQ(a[1].value, 3);
 }
 
-TEST_F(SmallVectorTest, SwapAllStorageCombinations) {
+TEST_F(ArrayTest, SwapAllStorageCombinations) {
     const auto make = [](int count, int base) {
-        SmallVector<Tracked, 3> v;
+        Array<Tracked, 3> v;
         for (int i = 0; i < count; ++i) {
             v.emplace_back(base + i);
         }
@@ -217,8 +220,8 @@ TEST_F(SmallVectorTest, SwapAllStorageCombinations) {
     }
 }
 
-TEST_F(SmallVectorTest, MoveOnlyElements) {
-    SmallVector<std::unique_ptr<int>, 2> v;
+TEST_F(ArrayTest, MoveOnlyElements) {
+    Array<std::unique_ptr<int>, 2> v;
     for (int i = 0; i < 5; ++i) {
         v.push_back(std::make_unique<int>(i));
     }
@@ -238,16 +241,16 @@ TEST_F(SmallVectorTest, MoveOnlyElements) {
 
 // --- Modifiers -----------------------------------------------------------------------------
 
-TEST_F(SmallVectorTest, PushBackOfOwnElementDuringGrowth) {
-    SmallVector<std::string, 2> v{"first-long-enough-to-allocate", "second"};
+TEST_F(ArrayTest, PushBackOfOwnElementDuringGrowth) {
+    Array<std::string, 2> v{"first-long-enough-to-allocate", "second"};
     v.push_back(v[0]); // reallocates while the argument refers into the old block
     v.emplace_back(v.back());
     EXPECT_EQ(v[2], "first-long-enough-to-allocate");
     EXPECT_EQ(v[3], "first-long-enough-to-allocate");
 }
 
-TEST_F(SmallVectorTest, EmplaceInTheMiddle) {
-    SmallVector<Tracked, 8> v;
+TEST_F(ArrayTest, EmplaceInTheMiddle) {
+    Array<Tracked, 8> v;
     for (int i = 0; i < 4; ++i) {
         v.emplace_back(i);
     }
@@ -262,8 +265,8 @@ TEST_F(SmallVectorTest, EmplaceInTheMiddle) {
     EXPECT_EQ(values(v), (std::vector<int>{20, 0, 10, 1, 2, 3, 20}));
 }
 
-TEST_F(SmallVectorTest, EmplaceInTheMiddleWhenFull) {
-    SmallVector<Tracked, 3> v;
+TEST_F(ArrayTest, EmplaceInTheMiddleWhenFull) {
+    Array<Tracked, 3> v;
     for (int i = 0; i < 3; ++i) {
         v.emplace_back(i);
     }
@@ -273,8 +276,8 @@ TEST_F(SmallVectorTest, EmplaceInTheMiddleWhenFull) {
     EXPECT_EQ(values(v), (std::vector<int>{0, 2, 1, 2}));
 }
 
-TEST_F(SmallVectorTest, InsertCountAndRanges) {
-    SmallVector<int, 4> v{1, 2, 3};
+TEST_F(ArrayTest, InsertCountAndRanges) {
+    Array<int, 4> v{1, 2, 3};
     v.insert(v.begin() + 1, 2, v[2]); // aliasing value, no growth needed? (5 > 4: grows)
     EXPECT_EQ(values(v), (std::vector<int>{1, 3, 3, 2, 3}));
     v.insert(v.end(), 0, 9);
@@ -294,16 +297,16 @@ TEST_F(SmallVectorTest, InsertCountAndRanges) {
     EXPECT_EQ(v.back(), -1);
 }
 
-TEST_F(SmallVectorTest, InsertCountWithinCapacityKeepsAliasedValue) {
-    SmallVector<Tracked, 8> v;
+TEST_F(ArrayTest, InsertCountWithinCapacityKeepsAliasedValue) {
+    Array<Tracked, 8> v;
     v.emplace_back(1);
     v.emplace_back(2);
     v.insert(v.begin(), 3, v[1]);
     EXPECT_EQ(values(v), (std::vector<int>{2, 2, 2, 1, 2}));
 }
 
-TEST_F(SmallVectorTest, Erase) {
-    SmallVector<Tracked, 4> v;
+TEST_F(ArrayTest, Erase) {
+    Array<Tracked, 4> v;
     for (int i = 0; i < 6; ++i) {
         v.emplace_back(i);
     }
@@ -319,16 +322,16 @@ TEST_F(SmallVectorTest, Erase) {
     EXPECT_EQ(values(v), (std::vector<int>{0, 4}));
 }
 
-TEST_F(SmallVectorTest, FreeEraseAndEraseIf) {
-    SmallVector<int, 4> v{1, 2, 1, 3, 1};
+TEST_F(ArrayTest, FreeEraseAndEraseIf) {
+    Array<int, 4> v{1, 2, 1, 3, 1};
     EXPECT_EQ(erase(v, 1), 3U);
     EXPECT_EQ(values(v), (std::vector<int>{2, 3}));
     EXPECT_EQ(erase_if(v, [](int x) { return x > 2; }), 1U);
     EXPECT_EQ(values(v), (std::vector<int>{2}));
 }
 
-TEST_F(SmallVectorTest, ResizeAndAssign) {
-    SmallVector<int, 2> v;
+TEST_F(ArrayTest, ResizeAndAssign) {
+    Array<int, 2> v;
     v.resize(3);
     EXPECT_EQ(values(v), (std::vector<int>{0, 0, 0}));
     v.resize(5, 4);
@@ -351,8 +354,8 @@ TEST_F(SmallVectorTest, ResizeAndAssign) {
     EXPECT_EQ(values(v), (std::vector<int>{5}));
 }
 
-TEST_F(SmallVectorTest, AssignReusesElementsAndDestroysExtras) {
-    SmallVector<Tracked, 4> v;
+TEST_F(ArrayTest, AssignReusesElementsAndDestroysExtras) {
+    Array<Tracked, 4> v;
     for (int i = 0; i < 4; ++i) {
         v.emplace_back(i);
     }
@@ -363,8 +366,8 @@ TEST_F(SmallVectorTest, AssignReusesElementsAndDestroysExtras) {
     EXPECT_EQ(Tracked::counters.destroyed - destroyed_before, 2);
 }
 
-TEST_F(SmallVectorTest, ReserveAndShrinkToFit) {
-    SmallVector<int, 4> v{1, 2};
+TEST_F(ArrayTest, ReserveAndShrinkToFit) {
+    Array<int, 4> v{1, 2};
     v.reserve(3);
     EXPECT_TRUE(v.is_inline());
     v.reserve(10);
@@ -383,8 +386,8 @@ TEST_F(SmallVectorTest, ReserveAndShrinkToFit) {
     EXPECT_EQ(v.size(), 6U);
 }
 
-TEST_F(SmallVectorTest, ClearAndPopBackDestroyElements) {
-    SmallVector<Tracked, 2> v;
+TEST_F(ArrayTest, ClearAndPopBackDestroyElements) {
+    Array<Tracked, 2> v;
     for (int i = 0; i < 4; ++i) {
         v.emplace_back(i);
     }
@@ -395,28 +398,28 @@ TEST_F(SmallVectorTest, ClearAndPopBackDestroyElements) {
     EXPECT_FALSE(v.is_inline()); // capacity is kept
 }
 
-TEST_F(SmallVectorTest, Comparison) {
-    const SmallVector<int, 2> a{1, 2, 3};
-    const SmallVector<int, 2> b{1, 2, 4};
-    const SmallVector<int, 2> c{1, 2};
+TEST_F(ArrayTest, Comparison) {
+    const Array<int, 2> a{1, 2, 3};
+    const Array<int, 2> b{1, 2, 4};
+    const Array<int, 2> c{1, 2};
     EXPECT_EQ(a, a);
     EXPECT_NE(a, b);
     EXPECT_TRUE(a < b);
     EXPECT_TRUE(c < a);
-    const SmallVector<int, 2> same{1, 2, 3};
+    const Array<int, 2> same{1, 2, 3};
     EXPECT_EQ(a <=> same, std::strong_ordering::equal);
 }
 
-TEST_F(SmallVectorTest, ReverseIteration) {
-    const SmallVector<int, 4> v{1, 2, 3};
+TEST_F(ArrayTest, ReverseIteration) {
+    const Array<int, 4> v{1, 2, 3};
     const std::vector<int> reversed(v.rbegin(), v.rend());
     EXPECT_EQ(reversed, (std::vector<int>{3, 2, 1}));
 }
 
-// --- Exception safety (regressions of the ii small_vector defects) -------------------------
+// --- Exception safety (regressions of the defects of ii's small_vector) -------------------------
 
-TEST_F(SmallVectorTest, GrowthCopiesElementsWhoseMoveMayThrow) {
-    SmallVector<ThrowingMoveTracked, 2> v;
+TEST_F(ArrayTest, GrowthCopiesElementsWhoseMoveMayThrow) {
+    Array<ThrowingMoveTracked, 2> v;
     v.emplace_back(1);
     v.emplace_back(2);
     const int moves_before = ThrowingMoveTracked::counters.moved;
@@ -425,8 +428,8 @@ TEST_F(SmallVectorTest, GrowthCopiesElementsWhoseMoveMayThrow) {
     EXPECT_EQ(values(v), (std::vector<int>{1, 2, 3}));
 }
 
-TEST_F(SmallVectorTest, GrowthIsStrongWhenACopyThrows) {
-    SmallVector<ThrowingMoveTracked, 2> v;
+TEST_F(ArrayTest, GrowthIsStrongWhenACopyThrows) {
+    Array<ThrowingMoveTracked, 2> v;
     v.emplace_back(1);
     v.emplace_back(2);
     const ThrowingMoveTracked* block = v.data();
@@ -438,8 +441,8 @@ TEST_F(SmallVectorTest, GrowthIsStrongWhenACopyThrows) {
     EXPECT_EQ(ThrowingMoveTracked::counters.alive, 2); // the new element was destroyed too
 }
 
-TEST_F(SmallVectorTest, FailedElementConstructionLeavesVectorUnchanged) {
-    SmallVector<Tracked, 2> v;
+TEST_F(ArrayTest, FailedElementConstructionLeavesVectorUnchanged) {
+    Array<Tracked, 2> v;
     v.emplace_back(1);
     v.emplace_back(2);
     const Tracked extra{3};
@@ -451,20 +454,210 @@ TEST_F(SmallVectorTest, FailedElementConstructionLeavesVectorUnchanged) {
     EXPECT_TRUE(v.is_inline());
 }
 
-TEST_F(SmallVectorTest, CopyConstructionThatThrowsDestroysCopiedElements) {
-    SmallVector<Tracked, 2> source;
+TEST_F(ArrayTest, CloneThatThrowsDestroysCopiedElements) {
+    Array<Tracked, 2> source;
     for (int i = 0; i < 4; ++i) {
         source.emplace_back(i);
     }
     Tracked::counters.throw_after = 2;
-    using Vector = SmallVector<Tracked, 2>;
-    EXPECT_THROW(Vector{source}, std::runtime_error);
+    EXPECT_THROW(static_cast<void>(source.clone()), std::runtime_error);
     Tracked::counters.throw_after = -1;
     EXPECT_EQ(Tracked::counters.alive, 4);
 }
 
-TEST(SmallVectorDeathTest, SizeOverflowIsChecked) {
-    SmallVector<std::uint64_t, 2> v;
+// --- Without inline storage ------------------------------------------------------------------
+
+static_assert(sizeof(Array<int>) == 3 * sizeof(void*));
+static_assert(sizeof(Array<int, 0, ResourceAllocator<int>>) == 4 * sizeof(void*));
+
+TEST_F(ArrayTest, HeapOnlyStartsWithoutABlock) {
+    Array<int> a;
+    EXPECT_EQ(a.data(), nullptr);
+    EXPECT_EQ(a.capacity(), 0U);
+    EXPECT_TRUE(a.is_inline());
+    a.clear();
+    a.shrink_to_fit();
+    a.reserve(0);
+    a.append({});
+    a.insert(a.end(), 0, 1);
+    a.erase(a.begin(), a.end());
+    EXPECT_EQ(a.begin(), a.end());
+    EXPECT_EQ(a, Array<int>());
+
+    a.push_back(1);
+    EXPECT_EQ(a.capacity(), 16U); // a cache line, not 1, 2, 4, 8
+    EXPECT_FALSE(a.is_inline());
+    a.clear();
+    EXPECT_EQ(a.capacity(), 16U);
+    a.shrink_to_fit();
+    EXPECT_EQ(a.data(), nullptr);
+}
+
+TEST_F(ArrayTest, HeapOnlyMovesNeverTouchElements) {
+    Array<ThrowingMoveTracked> a;
+    for (int i = 0; i < 3; ++i) {
+        a.emplace_back(i);
+    }
+    const auto* block = a.data();
+    const int moved = ThrowingMoveTracked::counters.moved;
+    Array<ThrowingMoveTracked> b = std::move(a);
+    Array<ThrowingMoveTracked> c;
+    c.emplace_back(9);
+    swap(b, c);
+    b = std::move(c);
+    EXPECT_EQ(b.data(), block);
+    EXPECT_EQ(ThrowingMoveTracked::counters.moved, moved);
+    b = Array<ThrowingMoveTracked>(); // gives the block back
+    EXPECT_EQ(b.capacity(), 0U);
+}
+
+TEST_F(ArrayTest, OwnElementsAsArgumentsDuringGrowth) {
+    const std::string text = "long enough to live on the heap, not inside the string";
+    Array<std::string> a;
+    a.push_back(text);
+    while (a.size() < a.capacity()) {
+        a.push_back("x");
+    }
+    a.push_back(a[0]);
+    EXPECT_EQ(a.back(), text);
+
+    const std::size_t half = a.size();
+    a.reserve(half); // no room: append reallocates while reading the old block
+    a.shrink_to_fit();
+    a.append(a);
+    ASSERT_EQ(a.size(), 2 * half);
+    EXPECT_EQ(a[0], text);
+    EXPECT_EQ(a[half], text);
+    EXPECT_EQ(a.back(), text);
+    a.reserve(3 * half);
+    a.append(std::span<const std::string>(a).first(half)); // with room
+    EXPECT_EQ(a.size(), 3 * half);
+    EXPECT_EQ(a.back(), text);
+}
+
+TEST_F(ArrayTest, AppendIsStrong) {
+    Array<Tracked> a;
+    a.emplace_back(1);
+    a.shrink_to_fit();
+    const std::vector<Tracked> more{Tracked{2}, Tracked{3}};
+    Tracked::counters.throw_after = 1;
+    EXPECT_THROW(a.append(more), std::runtime_error);
+    Tracked::counters.throw_after = -1;
+    EXPECT_EQ(values(a), (std::vector<int>{1}));
+    a.append(more);
+    EXPECT_EQ(values(a), (std::vector<int>{1, 2, 3}));
+}
+
+TEST_F(ArrayTest, EraseUnordered) {
+    Array<Tracked> a;
+    for (int i = 0; i < 4; ++i) {
+        a.emplace_back(i);
+    }
+    EXPECT_EQ(a.erase_unordered(a.begin() + 1)->value(), 3);
+    EXPECT_EQ(values(a), (std::vector<int>{0, 3, 2}));
+    const auto after = a.erase_unordered(a.end() - 1);
+    EXPECT_EQ(after, a.end());
+    EXPECT_EQ(values(a), (std::vector<int>{0, 3}));
+}
+
+// --- Allocators ------------------------------------------------------------------------------
+
+class CountingResource final : public std::pmr::memory_resource {
+public:
+    int allocations = 0;
+    std::ptrdiff_t bytes = 0;
+
+private:
+    void* do_allocate(std::size_t size, std::size_t alignment) override {
+        ++allocations;
+        bytes += static_cast<std::ptrdiff_t>(size);
+        return std::pmr::new_delete_resource()->allocate(size, alignment);
+    }
+    void do_deallocate(void* memory, std::size_t size, std::size_t alignment) override {
+        bytes -= static_cast<std::ptrdiff_t>(size);
+        std::pmr::new_delete_resource()->deallocate(memory, size, alignment);
+    }
+    [[nodiscard]] bool do_is_equal(const memory_resource& other) const noexcept override {
+        return this == &other;
+    }
+};
+
+template <class T, std::size_t N = 0>
+using ResourceArray = Array<T, N, ResourceAllocator<T>>;
+
+TEST_F(ArrayTest, NothingAllocatesWithinCapacity) {
+    CountingResource resource;
+    {
+        ResourceArray<int> a(&resource);
+        a.reserve(100);
+        EXPECT_EQ(resource.allocations, 1);
+        for (int frame = 0; frame < 50; ++frame) {
+            a.clear();
+            a.assign(20, frame);
+            a.resize(40);
+            a.append(a);
+            a.insert(a.begin(), 10, a[3]);
+            a.emplace(a.begin() + 5, 1);
+            a.erase(a.begin(), a.begin() + 30);
+            a.erase_unordered(a.begin());
+            while (a.size() < 100) {
+                a.push_back(a[0]);
+            }
+        }
+        EXPECT_EQ(resource.allocations, 1);
+        a.push_back(1);
+        EXPECT_EQ(resource.allocations, 2);
+    }
+    EXPECT_EQ(resource.bytes, 0);
+}
+
+TEST_F(ArrayTest, TheResourceTravelsWithTheMemory) {
+    CountingResource left;
+    CountingResource right;
+    {
+        ResourceArray<int> a({1, 2, 3}, &left);
+        ResourceArray<int> b({4, 5}, &right);
+        const int before = left.allocations + right.allocations;
+        const int* block = b.data();
+        a = std::move(b);
+        EXPECT_EQ(a.data(), block);
+        EXPECT_EQ(a.get_allocator().resource(), &right);
+        EXPECT_EQ(left.bytes, 0);
+        ResourceArray<int> c({6}, &left);
+        swap(a, c);
+        EXPECT_EQ(a.get_allocator().resource(), &left);
+        EXPECT_EQ(values(c), (std::vector<int>{4, 5}));
+        EXPECT_EQ(left.allocations + right.allocations, before + 1); // c alone
+
+        const ResourceArray<int> d = c.clone(&left);
+        EXPECT_EQ(d.get_allocator().resource(), &left);
+        EXPECT_EQ(d, c);
+    }
+    EXPECT_EQ(left.bytes, 0);
+    EXPECT_EQ(right.bytes, 0);
+}
+
+// Inline elements moved into an array that has a block from another resource: the block must go
+// back to the resource it came from.
+TEST_F(ArrayTest, InlineElementsAcrossResources) {
+    CountingResource left;
+    CountingResource right;
+    {
+        ResourceArray<int, 2> a({1, 2, 3}, &left);
+        ResourceArray<int, 2> b({4}, &right);
+        a = std::move(b);
+        EXPECT_TRUE(a.is_inline());
+        EXPECT_EQ(left.bytes, 0);
+        a.assign({7, 8, 9});
+        EXPECT_GT(right.bytes, 0);
+        EXPECT_EQ(values(a), (std::vector<int>{7, 8, 9}));
+    }
+    EXPECT_EQ(left.bytes, 0);
+    EXPECT_EQ(right.bytes, 0);
+}
+
+TEST(ArrayDeathTest, SizeOverflowIsChecked) {
+    Array<std::uint64_t, 2> v;
     EXPECT_DEATH_IF_SUPPORTED(v.reserve(v.max_size() + 1), "exceed max_size");
     v.push_back(1);
     EXPECT_DEATH_IF_SUPPORTED(v.resize(v.max_size() + 1), "size overflow");
@@ -472,8 +665,8 @@ TEST(SmallVectorDeathTest, SizeOverflowIsChecked) {
 }
 
 #if DEGITX_ASSERTS_ENABLED
-TEST(SmallVectorDeathTest, AccessOutOfRangeIsAsserted) {
-    SmallVector<int, 2> v{1};
+TEST(ArrayDeathTest, AccessOutOfRangeIsAsserted) {
+    Array<int, 2> v{1};
     EXPECT_DEATH_IF_SUPPORTED(static_cast<void>(v[1]), "index < size_");
     v.pop_back();
     EXPECT_DEATH_IF_SUPPORTED(v.pop_back(), "size_ > 0");

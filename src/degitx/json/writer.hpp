@@ -25,8 +25,8 @@
 // values) is a debug assertion: the Writer does not validate structure in release builds.
 // A Writer appends to the string it was given and must not outlive it. Not thread-safe.
 
+#include <degitx/core/array.hpp>
 #include <degitx/core/export.hpp>
-#include <degitx/core/small_vector.hpp>
 #include <degitx/json/value.hpp>
 
 #include <concepts>
@@ -105,7 +105,7 @@ private:
 
     std::string* out_;
     WriteOptions options_;
-    SmallVector<Frame, 32> open_;
+    degitx::Array<Frame, 32> open_;
     bool after_key_ = false;
     bool done_ = false;
 };

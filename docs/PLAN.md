@@ -4,7 +4,7 @@ Architecture and decisions: `docs/ARCHITECTURE.md`. This document orders the wor
 
 Status: **stages 0–4 done** (all CI jobs green). **Stage 1** — `compiler.hpp`,
 `assert`, `scope_exit`, `Error`/`Result`/`Status` + `DEGITX_TRY*`, `endian`/`byte_io`, `hash`
-(ADR 0002), `crc32`/`crc32c`, containers (`SmallVector`, `FunctionRef`, `InplaceFunction`,
+(ADR 0002), `crc32`/`crc32c`, containers (`SmallVector`, since stage 15 `Array`, `FunctionRef`, `InplaceFunction`,
 `RingBuffer`, `MpmcQueue`, `SpscQueue`, `cpu_relax`), memory (`AlignedBuffer`, `MonotonicArena`,
 `ArenaScope`), strings (`ascii`, `strings`, `utf8`, `parse`, `encoding`; fuzz targets `utf8`,
 `encoding`, `parse` replace the placeholder), time (`UtcTime`, RFC 3339, HTTP dates, tolerant
@@ -103,6 +103,8 @@ in core: `HashMap` / `HashSet` (open addressing, control-byte groups, heterogene
 `bit_set`), `IntervalSet`, `TypeId` / `type_name` without RTTI, `LruCache`, `ExpiringMap`,
 `Ewma`, `WindowedMax` / `WindowedMin`, `RateMeter`; benchmarks against `std` in
 `bench/core/hash_map_bench.cpp` and `collections_bench.cpp`; ADR 0022.
+**Stage 15 started** — the base layer of the engine dx: `Array` with an allocator in place of
+`SmallVector`, `ResourceAllocator` (ADR 0025).
 Living document — update stage status as work lands.
 
 Stage numbers are referenced by `dxdemon/docs/PLAN.md` ("needs from common"); keep them
@@ -150,6 +152,7 @@ algorithms are reused, code is rewritten to libdegitx's style, API and error mod
 | 12 | Mail | `mail` | dxdemon IMAP source | 5, 8 |
 | 13 | librats migration | install, iOS, `async`/`net` for callbacks, UDP, interface monitor, `crypto` AEAD/X25519/BLAKE2, `bencode` | librats | 4, 5 |
 | 14 | Shared containers and estimators | `core`: `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `IntervalSet`, `TypeId`, `LruCache`, `ExpiringMap`, `Ewma`, windowed filters, `RateMeter` | librats, dx, `bus` (stage 9) | 1 |
+| 15 | Base layer of dx | `core`: `Array`, allocators in containers, `Error` from literals, strings, arenas; `sys`: crash handler, directory watch | dx | 1, 14 |
 
 Stages 2, 3 and 8 depend only on core and can proceed in parallel with each other;
 stages 9–11 can proceed in parallel after 4.
@@ -474,6 +477,23 @@ every out-of-line function of the public headers, an experimental `DEGITX_SHARED
 `degitx` library, presets `windows-msvc-shared-debug` and `linux-gcc-shared-debug` in CI. Open:
 install rules for the shared mode, when a consumer ships it.
 
+### Stage 15 — Base layer of dx
+
+Scoped 2026-12-23. The game engine dx replaces its own base layer with libdegitx; its plan, with
+the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repository. What it needs here:
+- **15a `Array`** (code complete) — `SmallVector` grown into the one growable array: N = 0, an
+  allocator, no implicit copies, `append`, `erase_unordered`; `ResourceAllocator`; ADR 0025.
+- **15b `HashMap` / `HashSet`** — an allocator, a rebuild in place (no allocation after
+  `reserve(n)`, also under churn), small-table lookups not slower than dx's (4.8 against 3.1 ns
+  with 1000 keys under MSVC).
+- **15c `Error` from a string literal** without an allocation.
+- **15d** queues with an allocator, `FixedBitSet`.
+- **15e** a string with a 22-byte inline buffer and an allocator.
+- **15f** `VirtualArena` over reserved address space, `PoolAllocator`, `PagedArray`, a range
+  allocator, hashes with their algorithm in the name (stable, for files).
+- **15g**, when a second project needs them: crash handler, directory watch, running a program,
+  service and autostart helpers (stage 11), work-stealing deque.
+
 ---
 
 ## 3. Platform track
@@ -563,7 +583,7 @@ Source: L = librats, ii, dx, "new" = written from scratch. Reference code is alw
 | `endian.hpp`, `byte_io.hpp` | `byteswap`, `read_le/be<T>`, `write_le/be<T>`, `ByteReader`, `ByteWriter`, `append_le/be` (bit tricks: `<bit>`) | L `bittorrent/byte_io` |
 | `hash.hpp` | `hash_bytes` (rapidhash V3), `hash_mix`, `hash_combine`, `Hash<T>`, `TransparentHash` | rapidhash (MIT) + dx mixers, ADR 0002 |
 | `crc.hpp` | `crc32`, `crc32c` | new |
-| `small_vector.hpp` | `SmallVector<T, N>`, `erase`, `erase_if` | ii |
+| `array.hpp`, `resource_allocator.hpp` | `Array<T, N, Alloc>` (was `SmallVector`), `erase`, `erase_if`; `ResourceAllocator<T>` (stage 15) | ii, dx; ADR 0025 |
 | `inplace_function.hpp`, `function_ref.hpp` | `InplaceFunction<Sig, Cap>` (move-only), `FunctionRef<Sig>` | dx, ii |
 | `ring_buffer.hpp` | `RingBuffer<T>` (growable deque in one block) | L, dx |
 | `mpmc_queue.hpp`, `spsc_queue.hpp` | `MpmcQueue<T>` (Vyukov), `SpscQueue<T>` (cached indices) | dx, new |

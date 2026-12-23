@@ -1,4 +1,4 @@
-#include <degitx/core/small_vector.hpp>
+#include <degitx/core/array.hpp>
 #include <degitx/core/utf8.hpp>
 #include <degitx/json/parse.hpp>
 
@@ -257,10 +257,10 @@ private:
 
     Value::allocator_type alloc_;
     Value root_;
-    SmallVector<Frame, 32> frames_;
-    SmallVector<Value, 32> values_;    // elements of the open arrays
-    SmallVector<Member, 16> members_;  // members of the open objects
-    SmallVector<KeyIndex, 4> indexes_; // hash indexes of the open objects that have one
+    degitx::Array<Frame, 32> frames_;
+    degitx::Array<Value, 32> values_;    // elements of the open arrays
+    degitx::Array<Member, 16> members_;  // members of the open objects
+    degitx::Array<KeyIndex, 4> indexes_; // hash indexes of the open objects that have one
     DuplicateKeys duplicates_;
     bool skipping_ = false; // inside the value of a dropped duplicate key
     std::size_t skip_depth_ = 0;

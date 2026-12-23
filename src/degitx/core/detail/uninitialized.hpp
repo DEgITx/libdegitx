@@ -3,6 +3,7 @@
 // Raw storage helpers for the containers of degitx::core.
 
 #include <cstddef>
+#include <cstring>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -20,6 +21,25 @@ T* uninitialized_move_if_noexcept(T* first, T* last, T* dest) {
         return std::uninitialized_move(first, last, dest);
     } else {
         return std::uninitialized_copy(first, last, dest);
+    }
+}
+
+// Moves [first, last) into uninitialized memory at `dest` and ends the life of the originals, in
+// one pass: moving everything and destroying it afterwards goes over the source twice. The ranges
+// do not overlap. For types whose move constructor cannot throw.
+template <class T>
+    requires std::is_nothrow_move_constructible_v<T>
+void relocate(T* first, T* last, T* dest) noexcept {
+    if constexpr (std::is_trivially_copyable_v<T>) {
+        if (first != last) { // an empty range may be null, which memcpy must not get
+            std::memcpy(static_cast<void*>(dest), static_cast<const void*>(first),
+                        static_cast<std::size_t>(last - first) * sizeof(T));
+        }
+    } else {
+        for (; first != last; ++first, ++dest) {
+            std::construct_at(dest, std::move(*first));
+            std::destroy_at(first);
+        }
     }
 }
 

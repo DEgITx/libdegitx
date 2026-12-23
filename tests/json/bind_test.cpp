@@ -1,5 +1,5 @@
+#include <degitx/core/array.hpp>
 #include <degitx/core/result.hpp>
-#include <degitx/core/small_vector.hpp>
 #include <degitx/core/time.hpp>
 #include <degitx/json/bind.hpp>
 #include <degitx/json/parse.hpp>
@@ -378,7 +378,7 @@ TEST(JsonBindTest, Containers) {
     EXPECT_EQ(parse<std::deque<int>>("[3]").value(), std::deque<int>{3});
     EXPECT_EQ(parse<std::vector<bool>>("[true,false]").value(), (std::vector<bool>{true, false}));
     EXPECT_EQ(write(std::vector<bool>{true, false}), "[true,false]");
-    const SmallVector<int, 4> small = parse<SmallVector<int, 4>>("[1,2,3,4,5]").value();
+    const degitx::Array<int, 4> small = parse<degitx::Array<int, 4>>("[1,2,3,4,5]").value();
     EXPECT_EQ(small.size(), 5U);
     EXPECT_EQ(write(small), "[1,2,3,4,5]");
 

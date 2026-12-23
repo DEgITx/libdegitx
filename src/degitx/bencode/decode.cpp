@@ -1,7 +1,7 @@
 #include <degitx/bencode/document.hpp>
+#include <degitx/core/array.hpp>
 #include <degitx/core/assert.hpp>
 #include <degitx/core/compiler.hpp>
-#include <degitx/core/small_vector.hpp>
 
 #include <algorithm>
 #include <array>
@@ -94,7 +94,7 @@ private:
     std::pmr::vector<Token>* tokens_;
     const DecodeOptions* options_;
     std::size_t max_values_;
-    SmallVector<Frame, 32> parents_; // the open containers around the innermost one
+    Array<Frame, 32> parents_; // the open containers around the innermost one
 
     Errc error_code_ = Errc::parse_error;
     std::size_t error_offset_ = 0;

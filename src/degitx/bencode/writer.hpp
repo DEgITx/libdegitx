@@ -22,8 +22,8 @@
 // top-level values) is a debug assertion: the Writer does not validate in release builds.
 // A Writer appends to the buffer it was given and must not outlive it. Not thread-safe.
 
+#include <degitx/core/array.hpp>
 #include <degitx/core/assert.hpp>
-#include <degitx/core/small_vector.hpp>
 
 #include <array>
 #include <charconv>
@@ -60,6 +60,12 @@ template <ByteBuffer B>
 class Writer {
 public:
     explicit Writer(B& out) noexcept : out_(&out) {}
+    // Two copies would write into one buffer, each with its own idea of what is open.
+    Writer(const Writer&) = delete;
+    Writer& operator=(const Writer&) = delete;
+    Writer(Writer&&) noexcept = default;
+    Writer& operator=(Writer&&) noexcept = default;
+    ~Writer() = default;
 
     void begin_list() { open(false); }
     void begin_dict() { open(true); }
@@ -212,7 +218,7 @@ private:
         std::size_t key_offset = 0; // the previous key's bytes in the output
         std::size_t key_size = 0;
     };
-    SmallVector<Frame, 16> frames_;
+    Array<Frame, 16> frames_;
 #endif
     B* out_;
     std::size_t depth_ = 0;

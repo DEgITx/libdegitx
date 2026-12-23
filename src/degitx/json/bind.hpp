@@ -30,7 +30,7 @@
 // Supported types:
 //   bool; integers (range-checked); float, double; std::string with any allocator;
 //   std::string_view and const char* (writing only); std::optional; sequences (std::vector,
-//   std::deque, SmallVector, ...: anything with clear() and push_back()); std::array (exact
+//   std::deque, degitx::Array, ...: anything with clear() and push_back()); std::array (exact
 //   length); maps with std::string keys (std::map, std::unordered_map); json::Value (any JSON);
 //   UtcTime (an RFC 3339 string); enums with DEGITX_JSON_ENUM; structs with DEGITX_JSON_FIELDS;
 //   any type with a Codec specialization.
@@ -72,10 +72,10 @@
 // Writing and reading recurse over nesting; parsed input is bounded by ParseOptions::max_depth.
 // Thread-safety: the functions use only their arguments.
 
+#include <degitx/core/array.hpp>
 #include <degitx/core/export.hpp>
 #include <degitx/core/function_ref.hpp>
 #include <degitx/core/result.hpp>
-#include <degitx/core/small_vector.hpp>
 #include <degitx/core/time.hpp>
 #include <degitx/json/detail/for_each.hpp>
 #include <degitx/json/parse.hpp>
@@ -185,7 +185,7 @@ private:
     DEGITX_API void append_path(std::string& out) const;
 
     DecodeOptions options_;
-    SmallVector<Segment, 16> path_;
+    degitx::Array<Segment, 16> path_;
 };
 
 // --- Field and enumerator tables (what the macros generate) -------------------------------

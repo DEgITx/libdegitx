@@ -2,6 +2,7 @@ degitx_add_component(core
     SOURCES
         arena.cpp
         arena.hpp
+        array.hpp
         ascii.hpp
         assert.cpp
         assert.hpp
@@ -39,12 +40,12 @@ degitx_add_component(core
         platform/cpu_features.hpp
         random.hpp
         rate_meter.hpp
+        resource_allocator.hpp
         result.cpp
         result.hpp
         ring_buffer.hpp
         scope_exit.hpp
         slot_map.hpp
-        small_vector.hpp
         spsc_queue.hpp
         stopwatch.hpp
         strings.hpp

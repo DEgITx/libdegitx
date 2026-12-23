@@ -148,7 +148,7 @@ private:
 };
 
 // A growable sequence of single-byte trivially copyable elements: std::string,
-// std::vector<char / unsigned char / std::byte>, SmallVector, ...
+// std::vector<char / unsigned char / std::byte>, Array, ...
 template <class C>
 concept ByteContainer =
     sizeof(typename C::value_type) == 1 && std::is_trivially_copyable_v<typename C::value_type> &&

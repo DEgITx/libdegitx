@@ -33,10 +33,10 @@
 // The parser does not recurse: nesting depth costs one byte per level, and max_depth bounds it.
 // Thread-safety: parse_sax uses only its arguments.
 
+#include <degitx/core/array.hpp>
 #include <degitx/core/compiler.hpp>
 #include <degitx/core/export.hpp>
 #include <degitx/core/result.hpp>
-#include <degitx/core/small_vector.hpp>
 
 #include <concepts>
 #include <cstddef>
@@ -192,7 +192,7 @@ template <Handler H>
     }
 
     // Open containers, innermost last: true for an object.
-    SmallVector<bool, 64> open;
+    degitx::Array<bool, 64> open;
     enum class State : std::uint8_t {
         value,
         key,

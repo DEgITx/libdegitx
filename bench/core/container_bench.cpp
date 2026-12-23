@@ -1,10 +1,11 @@
-// SmallVector vs std::vector; InplaceFunction / FunctionRef vs std::function.
+// Array vs std::vector; InplaceFunction / FunctionRef vs std::function.
 
+#include <degitx/core/array.hpp>
 #include <degitx/core/compiler.hpp>
 #include <degitx/core/function_ref.hpp>
 #include <degitx/core/inplace_function.hpp>
+#include <degitx/core/resource_allocator.hpp>
 #include <degitx/core/ring_buffer.hpp>
-#include <degitx/core/small_vector.hpp>
 
 #include <benchmark/benchmark.h>
 
@@ -12,12 +13,13 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <vector>
 
 namespace {
 
-// --- Short sequences built and dropped in a loop: the SmallVector use case ------------------
+// --- Short sequences built and dropped in a loop: the inline-storage use case ------------------
 
 template <class Vector>
 void BM_BuildShortSequence(benchmark::State& state) {
@@ -33,7 +35,7 @@ void BM_BuildShortSequence(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * count);
 }
 BENCHMARK(BM_BuildShortSequence<std::vector<int>>)->Arg(4)->Arg(16);
-BENCHMARK(BM_BuildShortSequence<degitx::SmallVector<int, 16>>)->Arg(4)->Arg(16);
+BENCHMARK(BM_BuildShortSequence<degitx::Array<int, 16>>)->Arg(4)->Arg(16);
 
 // Beyond the inline capacity both allocate: the growth path must not be slower.
 template <class Vector>
@@ -49,7 +51,51 @@ void BM_BuildLongSequence(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 1000);
 }
 BENCHMARK(BM_BuildLongSequence<std::vector<int>>);
-BENCHMARK(BM_BuildLongSequence<degitx::SmallVector<int, 16>>);
+BENCHMARK(BM_BuildLongSequence<degitx::Array<int, 16>>);
+
+// Heap arrays against std::vector: growth from nothing, then pushes into reserved room.
+struct Matrix {
+    float values[16];
+};
+
+template <class Vector>
+void BM_Grow(benchmark::State& state) {
+    const auto count = static_cast<std::size_t>(state.range(0));
+    for (auto _ : state) {
+        Vector v;
+        for (std::size_t i = 0; i < count; ++i) {
+            v.emplace_back();
+        }
+        benchmark::DoNotOptimize(v.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
+}
+BENCHMARK(BM_Grow<std::vector<std::uint64_t>>)->Arg(8)->Arg(1000)->Arg(100000);
+BENCHMARK(BM_Grow<degitx::Array<std::uint64_t>>)->Arg(8)->Arg(1000)->Arg(100000);
+BENCHMARK(BM_Grow<std::vector<Matrix>>)->Arg(1000);
+BENCHMARK(BM_Grow<degitx::Array<Matrix>>)->Arg(1000);
+BENCHMARK(BM_Grow<std::vector<std::unique_ptr<int>>>)->Arg(1000);
+BENCHMARK(BM_Grow<degitx::Array<std::unique_ptr<int>>>)->Arg(1000);
+
+template <class Vector>
+void BM_RefillReserved(benchmark::State& state) {
+    Vector v;
+    v.reserve(1000);
+    for (auto _ : state) {
+        v.clear();
+        for (std::uint64_t i = 0; i < 1000; ++i) {
+            v.push_back(i);
+        }
+        benchmark::DoNotOptimize(v.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 1000);
+}
+using ResourceArray = degitx::Array<std::uint64_t, 0, degitx::ResourceAllocator<std::uint64_t>>;
+BENCHMARK(BM_RefillReserved<std::vector<std::uint64_t>>);
+BENCHMARK(BM_RefillReserved<degitx::Array<std::uint64_t>>);
+BENCHMARK(BM_RefillReserved<ResourceArray>);
 
 // --- FIFO: RingBuffer vs std::deque -----------------------------------------------------------
 

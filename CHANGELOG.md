@@ -5,6 +5,16 @@ Versions are `0.x` until the API settles; consumers pin commits.
 
 ## Unreleased
 
+- `core`: `Array<T, N, Alloc>` (`array.hpp`) replaces `SmallVector<T, N>` (ADR 0025).
+  - Breaking: `small_vector.hpp` is gone. Migration: include `array.hpp`, write `Array<T, N>`.
+  - Breaking: it is not copied implicitly. Migration: `b = a.clone()`, or `b.assign(a.begin(),
+    a.end())` to keep the block of b.
+  - N may be 0, the default: an array of three pointers with everything on the heap.
+  - An allocator parameter, and `ResourceAllocator` for a `std::pmr::memory_resource` that moves
+    with the container.
+  - `append`, `erase_unordered`, `clone`, `get_allocator`.
+  - Growing moves and destroys the elements in one pass.
+  - Breaking: `json::Writer`, `json::Decoder` and `bencode::Writer` can be moved but not copied.
 - `log`: lines have local time and colored categories.
   - Breaking: `LineFormat::time` is a `TimeFormat` (`none`, `local`, `local_offset`, `utc`), not a
     `bool`. Migration: `false` is `TimeFormat::none`, `true` is `TimeFormat::utc` for the lines as

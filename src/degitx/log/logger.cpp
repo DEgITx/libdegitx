@@ -1,10 +1,10 @@
+#include <degitx/core/array.hpp>
 #include <degitx/core/assert.hpp>
 #include <degitx/core/compiler.hpp>
 #include <degitx/core/cpu_relax.hpp>
 #include <degitx/core/detail/immortal.hpp>
 #include <degitx/core/mpmc_queue.hpp>
 #include <degitx/core/scope_exit.hpp>
-#include <degitx/core/small_vector.hpp>
 #include <degitx/core/time.hpp>
 #include <degitx/log/logger.hpp>
 #include <degitx/sys/thread.hpp>
@@ -653,7 +653,7 @@ void vwrite(const Category& category, Level level, const char* file, std::uint32
         return;
     }
     // Most messages fit the inline buffer; longer ones grow it on the heap.
-    SmallVector<char, 512> message;
+    Array<char, 512> message;
     try {
         std::vformat_to(std::back_inserter(message), format, args);
     } catch (const std::format_error& error) {

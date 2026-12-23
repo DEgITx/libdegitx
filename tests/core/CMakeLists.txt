@@ -1,6 +1,7 @@
 degitx_add_test(core
     SOURCES
         arena_test.cpp
+        array_test.cpp
         ascii_test.cpp
         assert_test.cpp
         bit_set_test.cpp
@@ -27,7 +28,6 @@ degitx_add_test(core
         ring_buffer_test.cpp
         scope_exit_test.cpp
         slot_map_test.cpp
-        small_vector_test.cpp
         stopwatch_test.cpp
         strings_test.cpp
         time_test.cpp

@@ -162,7 +162,7 @@ contains only shipped code and test-only dependencies never leak into component 
   use angle brackets and the full path: `#include <degitx/net/socket.hpp>`.
   No relative includes.
 - Directory = namespace: `src/degitx/json/` ↔ `degitx::json`. Exception: `core` types live
-  directly in `degitx` (`degitx::Result`, `degitx::Error`, `degitx::SmallVector`) because
+  directly in `degitx` (`degitx::Result`, `degitx::Error`, `degitx::Array`) because
   they are used everywhere. Details go to `degitx::<component>::detail`.
 - Each component is a static library target `degitx_<component>` with alias
   `degitx::<component>`. `degitx::common` is an INTERFACE target linking every enabled
@@ -184,7 +184,7 @@ components listed in its "depends on" column. `core` depends on the standard lib
 
 | Component | Namespace | Contents | Depends on | External |
 |---|---|---|---|---|
-| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash) + crc32/crc32c (hardware-accelerated), containers (`SmallVector`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas (`std::pmr`), ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
+| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash) + crc32/crc32c (hardware-accelerated), containers (`Array`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas (`std::pmr`), ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
 | sys | `degitx::sys` | OS error capture, files (read/write, atomic replace), mapped files, dynamic libraries, env, standard paths (incl. Android/iOS sandboxes), CPU info/features, thread naming/affinity, CSPRNG, process info | core | — |
 | log | `degitx::log` | leveled, categorized logging, sinks (console, rotating file, logcat, os_log, OutputDebugString), optional async delivery | core, sys | — |
 | metrics | `degitx::metrics` | counters, gauges, histograms, registry with labels, Prometheus text and JSON snapshot | core, json | — |
@@ -296,19 +296,26 @@ using Status = Result<void>;
 
 ### 6.3 Memory
 
-- Standard containers and `std::string` are the default. Our own containers exist only
-  where they demonstrably win (`SmallVector`, ring buffers, I/O buffers, and the ADR 0022 set:
-  the open-addressing `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `IntervalSet`, `LruCache`,
-  `ExpiringMap`) — each must have a benchmark against the `std` alternative.
+- Standard containers and `std::string` are the default. A primitive of our own is justified when
+  it is measurably faster or smaller, does what `std` does not (an allocator that moves with the
+  container, a promise not to allocate, the same behaviour on every platform), or makes the code of
+  its users clearly simpler (ADR 0025). Each has a benchmark against the `std` alternative; a small
+  loss is acceptable when the header or an ADR says what it buys. Today: `Array`, ring buffers, I/O
+  buffers, and the ADR 0022 set (`HashMap`/`HashSet`, `SlotMap`, `BitSet`, `IntervalSet`,
+  `LruCache`, `ExpiringMap`).
 - Arenas are `std::pmr::memory_resource` implementations (monotonic, with marker/rewind
   scopes), so they work with `std::pmr::vector` / `std::pmr::string` and the other `std::pmr`
   containers. They align the **address**, not the offset, and check size arithmetic for overflow.
   `MonotonicArena` grows by blocks from an upstream resource (or has a fixed capacity with
   `null_memory_resource`), rewinds to markers (`ArenaScope`) keeping its blocks for reuse, and
   poisons memory it is not handing out in AddressSanitizer builds, so use-after-rewind is caught.
-- Our containers (`SmallVector`, `RingBuffer`, the queues) take no allocator parameter: they
-  exist to avoid or amortize allocation, and allocator propagation would complicate every move
-  and swap. An arena-backed variant, if ever needed, gets an ADR.
+- Allocators (ADR 0025) are a template parameter of the container, `std::allocator` by default, so
+  they cost nothing where they are not used. `ResourceAllocator` binds a container to a
+  `memory_resource` at run time and moves with it. `Array` takes one; `HashMap` and the queues
+  follow when a consumer needs them. `RingBuffer` and the others do not take one yet.
+- A container with an allocator does not touch it without growth: after `reserve(n)`, holding up
+  to n elements allocates nothing. Such a container is not copied implicitly (`clone()`).
+- No macro changes the layout of a type: parts of one program may be built with different flags.
 - Container element types may throw from constructors and copies (strong guarantee on growth,
   `move_if_noexcept` semantics); destructors must not throw. Our own code still never throws.
 - Shared immutable data travels as `std::shared_ptr<const T>`; payloads broadcast to many
