@@ -89,7 +89,7 @@ are regression tests.
   - The wire form is `BitOrder::msb_first` (BitTorrent's `bitfield`, BEP 3) or `lsb_first`.
     `from_bytes` is strict: the byte count must match and spare bits must be zero. Fuzz
     target `bit_set`.
-  - No fixed-size variant: `std::bitset` covers that.
+  - No fixed-size variant: `std::bitset` covers that. (Since ADR 0027 there is `FixedBitSet`.)
 - **`IntervalSet<T>`** (`interval_set.hpp`):
   - Disjoint half-open intervals in a sorted vector, merged on insert when they overlap or
     touch. `insert`/`erase` return how much of the range was added or removed.

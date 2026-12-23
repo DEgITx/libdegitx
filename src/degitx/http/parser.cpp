@@ -16,7 +16,7 @@ constexpr std::size_t kMaxText = std::size_t{1} << 30U;
 // Below this a reservation is not worth a search for the end of the head.
 constexpr std::size_t kMinHeadReserve = 64;
 
-Error parse_error(std::string_view what) {
+Error parse_error(StaticText what) {
     return Error{Errc::parse_error, what};
 }
 

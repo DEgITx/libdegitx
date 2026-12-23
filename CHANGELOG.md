@@ -22,6 +22,13 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - Breaking: `HashMap`, `HashSet`, `LruCache` and `ExpiringMap` are not copied implicitly.
     Migration: `b = a.clone()` for the first two.
   - `reserve(n)` may choose twice the capacity it did, for n just under 7/8 of a power of two.
+- `core`: `Error` with a string literal does not allocate (ADR 0027).
+  - `StaticText`: a parameter that takes literals only, to pass one on to an `Error`.
+  - Breaking: `errors.emplace_back(Errc::x, "text")` does not compile with MSVC, and neither does a
+    local `const char[]` as a description. Migration: `push_back(Error{Errc::x, "text"})`, and
+    `std::string_view{buffer}` for the array.
+- `core`: `MpmcQueue` and `SpscQueue` take an allocator; `FixedBitSet<N>` (`fixed_bit_set.hpp`), the
+  bit set with its size in the type.
 - `log`: lines have local time and colored categories.
   - Breaking: `LineFormat::time` is a `TimeFormat` (`none`, `local`, `local_offset`, `utc`), not a
     `bool`. Migration: `false` is `TimeFormat::none`, `true` is `TimeFormat::utc` for the lines as

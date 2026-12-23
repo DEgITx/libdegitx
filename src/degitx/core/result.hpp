@@ -150,8 +150,11 @@ public:
     constexpr Result(Error&& error) noexcept : error_(std::move(error)), has_value_(false) {}
     constexpr Result(Errc code) noexcept : error_(code), has_value_(false) {}
 
+    // A literal is a parameter of its own: forwarded as a reference, it would not be a constant.
+    constexpr explicit Result(UnexpectTag /*tag*/, Errc code, StaticText description) noexcept
+        : error_(code, description), has_value_(false) {}
     template <class... Args>
-        requires std::is_constructible_v<Error, Args...>
+        requires(!detail::kIsConstArray<Args> && ...) && std::is_constructible_v<Error, Args...>
     constexpr explicit Result(UnexpectTag /*tag*/, Args&&... args)
         : error_(std::forward<Args>(args)...), has_value_(false) {}
 
@@ -558,8 +561,11 @@ public:
     constexpr Result(Error&& error) noexcept : error_(std::move(error)), has_value_(false) {}
     constexpr Result(Errc code) noexcept : error_(code), has_value_(false) {}
 
+    // A literal is a parameter of its own: forwarded as a reference, it would not be a constant.
+    constexpr explicit Result(UnexpectTag /*tag*/, Errc code, StaticText description) noexcept
+        : error_(code, description), has_value_(false) {}
     template <class... Args>
-        requires std::is_constructible_v<Error, Args...>
+        requires(!detail::kIsConstArray<Args> && ...) && std::is_constructible_v<Error, Args...>
     constexpr explicit Result(UnexpectTag /*tag*/, Args&&... args)
         : error_(std::forward<Args>(args)...), has_value_(false) {}
 

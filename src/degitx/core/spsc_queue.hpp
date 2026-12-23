@@ -9,10 +9,10 @@
 // whenever the one-producer/one-consumer shape is guaranteed, e.g. a thread handing work to
 // its dedicated worker.
 //
-// Bounded, fixed capacity rounded up to a power of two, allocated once at construction. No
-// blocking. Elements may be any type with a nothrow destructor; they are constructed in place,
-// destroyed on pop, and those still queued are destroyed with the queue. An exception from an
-// element constructor or move leaves the queue unchanged.
+// Bounded, fixed capacity rounded up to a power of two, allocated once at construction, from Alloc
+// (ResourceAllocator for a memory resource). No blocking. Elements may be any type with a nothrow
+// destructor; they are constructed in place, destroyed on pop, and those still queued are destroyed
+// with the queue. An exception from an element constructor or move leaves the queue unchanged.
 //
 // Thread-safety: try_push/try_emplace may be called by one producer thread at a time;
 // try_pop/front/pop by one consumer thread at a time; size_approx/capacity by anyone. Handing a
@@ -39,7 +39,7 @@ namespace degitx {
 
 DEGITX_DISABLE_PADDING_WARNING_BEGIN
 
-template <class T>
+template <class T, class Alloc = std::allocator<T>>
 class SpscQueue {
     static_assert(std::is_object_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>,
                   "SpscQueue elements must be non-const, non-volatile object types");
@@ -49,10 +49,11 @@ class SpscQueue {
 public:
     using value_type = T;
     using size_type = std::size_t;
+    using allocator_type = Alloc;
 
-    // Allocates max(1, bit_ceil(capacity)) slots.
-    explicit SpscQueue(size_type capacity)
-        : slots_(rounded_capacity(capacity)), mask_(slots_.capacity() - 1) {}
+    // Allocates max(1, bit_ceil(capacity)) slots from `allocator`, and never again.
+    explicit SpscQueue(size_type capacity, const Alloc& allocator = Alloc())
+        : slots_(rounded_capacity(capacity), allocator), mask_(slots_.capacity() - 1) {}
 
     SpscQueue(const SpscQueue&) = delete;
     SpscQueue& operator=(const SpscQueue&) = delete;
@@ -160,7 +161,7 @@ private:
     }
 
     // Read-only after construction.
-    detail::RawBuffer<T> slots_;
+    detail::RawBuffer<T, Alloc> slots_;
     size_type mask_ = 0;
 
     // Producer's line: its position and its cached view of the consumer's.

@@ -4,9 +4,9 @@
 //
 // For "yes/no" state over thousands of items: which pieces of a torrent a peer has, which slots
 // are taken, which entities have a component. A bool per item costs eight times the cache it
-// needs; std::bitset fixes its size at compile time and std::vector<bool> cannot walk the set
-// bits a word at a time. Here count(), all(), find_next() and for_each_set() go a word at a time,
-// skipping words of zeros.
+// needs; FixedBitSet has its size in the type (and no heap), and std::vector<bool> cannot walk the
+// set bits a word at a time. Here count(), all(), find_next() and for_each_set() go a word at a
+// time, skipping words of zeros.
 //
 // Bits past size() in the last word are always zero, so whole-word operations need no masking
 // and equal sets compare equal word by word.
@@ -21,13 +21,14 @@
 // sizes are a checked failure. Not thread-safe.
 
 #include <degitx/core/assert.hpp>
+#include <degitx/core/detail/bit_words.hpp>
 #include <degitx/core/endian.hpp>
 #include <degitx/core/result.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <span>
 #include <vector>
@@ -42,10 +43,10 @@ enum class BitOrder : std::uint8_t {
 
 class BitSet {
 public:
-    using Word = std::uint64_t;
-    static constexpr std::size_t kWordBits = 64;
+    using Word = detail::bit_words::Word;
+    static constexpr std::size_t kWordBits = detail::bit_words::kWordBits;
     // Returned by the find functions when there is no such bit.
-    static constexpr std::size_t npos = (std::numeric_limits<std::size_t>::max)();
+    static constexpr std::size_t npos = detail::bit_words::kNone;
 
     BitSet() noexcept = default;
     explicit BitSet(std::size_t size, bool value = false) { resize(size, value); }
@@ -63,7 +64,7 @@ public:
         }
         // Grown with insert, not resize(n, value): GCC 15 (-O3) inlines resize's reallocation
         // into a caller that knows the size and warns (-Warray-bounds) about a copy past the end.
-        const std::size_t new_words = word_count(size);
+        const std::size_t new_words = detail::bit_words::word_count(size);
         if (new_words > words_.size()) {
             words_.insert(words_.end(), new_words - words_.size(), value ? ~Word{0} : Word{0});
         } else {
@@ -91,7 +92,7 @@ public:
 
     void set(std::size_t index) noexcept {
         DEGITX_ASSERT(index < size_);
-        words_[index / kWordBits] |= bit(index);
+        words_[index / kWordBits] |= detail::bit_words::bit(index);
     }
     void set(std::size_t index, bool value) noexcept {
         if (value) {
@@ -102,11 +103,11 @@ public:
     }
     void reset(std::size_t index) noexcept {
         DEGITX_ASSERT(index < size_);
-        words_[index / kWordBits] &= ~bit(index);
+        words_[index / kWordBits] &= ~detail::bit_words::bit(index);
     }
     void flip(std::size_t index) noexcept {
         DEGITX_ASSERT(index < size_);
-        words_[index / kWordBits] ^= bit(index);
+        words_[index / kWordBits] ^= detail::bit_words::bit(index);
     }
 
     // --- All bits ---------------------------------------------------------------------------
@@ -124,72 +125,57 @@ public:
     }
 
     // Number of set bits.
-    [[nodiscard]] std::size_t count() const noexcept {
-        std::size_t total = 0;
-        for (const Word word : words_) {
-            total += static_cast<std::size_t>(std::popcount(word));
-        }
-        return total;
-    }
+    [[nodiscard]] std::size_t count() const noexcept { return detail::bit_words::count(words()); }
     // Whether every bit is set (true for an empty set).
     [[nodiscard]] bool all() const noexcept { return find_first_unset() == npos; }
-    [[nodiscard]] bool any() const noexcept {
-        return std::ranges::any_of(words_, [](Word w) { return w != 0; });
-    }
+    [[nodiscard]] bool any() const noexcept { return detail::bit_words::any(words()); }
     [[nodiscard]] bool none() const noexcept { return !any(); }
 
     // --- Search -----------------------------------------------------------------------------
 
     // The first set bit at or after `from`, or npos.
     [[nodiscard]] std::size_t find_next(std::size_t from) const noexcept {
-        return find<false>(from);
+        return detail::bit_words::find<false>(words(), size_, from);
     }
-    [[nodiscard]] std::size_t find_first() const noexcept { return find<false>(0); }
+    [[nodiscard]] std::size_t find_first() const noexcept {
+        return detail::bit_words::find<false>(words(), size_, 0);
+    }
     // The first clear bit at or after `from`, or npos: "the first piece I still need".
     [[nodiscard]] std::size_t find_next_unset(std::size_t from) const noexcept {
-        return find<true>(from);
+        return detail::bit_words::find<true>(words(), size_, from);
     }
-    [[nodiscard]] std::size_t find_first_unset() const noexcept { return find<true>(0); }
+    [[nodiscard]] std::size_t find_first_unset() const noexcept {
+        return detail::bit_words::find<true>(words(), size_, 0);
+    }
 
     // Calls fn(index) for every set bit, in increasing order. fn must not resize the set.
     template <class Fn>
     void for_each_set(Fn fn) const {
-        for (std::size_t w = 0; w < words_.size(); ++w) {
-            for (Word word = words_[w]; word != 0; word &= word - 1) {
-                fn((w * kWordBits) + static_cast<std::size_t>(std::countr_zero(word)));
-            }
-        }
+        detail::bit_words::for_each_set(words(), fn);
     }
 
     // --- Set operations (both sets must have the same size) ---------------------------------
 
     BitSet& operator&=(const BitSet& other) noexcept {
         check_same_size(other);
-        for (std::size_t w = 0; w < words_.size(); ++w) {
-            words_[w] &= other.words_[w];
-        }
+        detail::bit_words::combine(std::span(words_), other.words(), std::bit_and<>{});
         return *this;
     }
     BitSet& operator|=(const BitSet& other) noexcept {
         check_same_size(other);
-        for (std::size_t w = 0; w < words_.size(); ++w) {
-            words_[w] |= other.words_[w];
-        }
+        detail::bit_words::combine(std::span(words_), other.words(), std::bit_or<>{});
         return *this;
     }
     BitSet& operator^=(const BitSet& other) noexcept {
         check_same_size(other);
-        for (std::size_t w = 0; w < words_.size(); ++w) {
-            words_[w] ^= other.words_[w];
-        }
+        detail::bit_words::combine(std::span(words_), other.words(), std::bit_xor<>{});
         return *this;
     }
     // Clears every bit that is set in `other` (this & ~other).
     BitSet& subtract(const BitSet& other) noexcept {
         check_same_size(other);
-        for (std::size_t w = 0; w < words_.size(); ++w) {
-            words_[w] &= ~other.words_[w];
-        }
+        detail::bit_words::combine(std::span(words_), other.words(),
+                                   [](Word a, Word b) { return a & ~b; });
         return *this;
     }
 
@@ -211,22 +197,12 @@ public:
     // `theirs.intersects(~mine)`, or without a copy, `!theirs.is_subset_of(mine)`.
     [[nodiscard]] bool intersects(const BitSet& other) const noexcept {
         check_same_size(other);
-        for (std::size_t w = 0; w < words_.size(); ++w) {
-            if ((words_[w] & other.words_[w]) != 0) {
-                return true;
-            }
-        }
-        return false;
+        return detail::bit_words::intersects(words(), other.words());
     }
     // Whether every bit set here is also set in `other`.
     [[nodiscard]] bool is_subset_of(const BitSet& other) const noexcept {
         check_same_size(other);
-        for (std::size_t w = 0; w < words_.size(); ++w) {
-            if ((words_[w] & ~other.words_[w]) != 0) {
-                return false;
-            }
-        }
-        return true;
+        return detail::bit_words::is_subset(words(), other.words());
     }
 
     [[nodiscard]] friend bool operator==(const BitSet& a, const BitSet& b) noexcept {
@@ -282,7 +258,7 @@ public:
         }
         BitSet result;
         result.size_ = static_cast<std::size_t>(size);
-        result.words_.resize(word_count(result.size_));
+        result.words_.resize(detail::bit_words::word_count(result.size_));
         std::size_t offset = 0;
         for (Word& word : result.words_) {
             const std::size_t count = (std::min)(sizeof(Word), bytes.size() - offset);
@@ -298,27 +274,16 @@ public:
             offset += count;
         }
         if (result.size_ % kWordBits != 0 &&
-            (result.words_.back() & ~result.last_word_mask()) != 0) {
+            (result.words_.back() & ~detail::bit_words::last_word_mask(result.size_)) != 0) {
             return Error(Errc::parse_error, "spare bits after the last bit are set");
         }
         return result;
     }
 
 private:
-    [[nodiscard]] static constexpr std::size_t word_count(std::size_t bits) noexcept {
-        return (bits / kWordBits) + (bits % kWordBits != 0 ? 1 : 0);
-    }
-    [[nodiscard]] static constexpr Word bit(std::size_t index) noexcept {
-        return Word{1} << (index % kWordBits);
-    }
-    // The used bits of the last word.
-    [[nodiscard]] Word last_word_mask() const noexcept {
-        const std::size_t used = size_ % kWordBits;
-        return used == 0 ? ~Word{0} : (Word{1} << used) - 1;
-    }
     void clear_unused_bits() noexcept {
         if (!words_.empty()) {
-            words_.back() &= last_word_mask();
+            words_.back() &= detail::bit_words::last_word_mask(size_);
         }
     }
     void check_same_size(const BitSet& other) const noexcept {
@@ -332,25 +297,6 @@ private:
         x = ((x >> 2) & 0x3333333333333333ULL) | ((x & 0x3333333333333333ULL) << 2);
         x = ((x >> 1) & 0x5555555555555555ULL) | ((x & 0x5555555555555555ULL) << 1);
         return x;
-    }
-
-    template <bool Unset>
-    [[nodiscard]] std::size_t find(std::size_t from) const noexcept {
-        if (from >= size_) {
-            return npos;
-        }
-        std::size_t w = from / kWordBits;
-        Word word = (Unset ? ~words_[w] : words_[w]) & (~Word{0} << (from % kWordBits));
-        while (word == 0) {
-            if (++w == words_.size()) {
-                return npos;
-            }
-            word = Unset ? ~words_[w] : words_[w];
-        }
-        const std::size_t index =
-            (w * kWordBits) + static_cast<std::size_t>(std::countr_zero(word));
-        // A clear bit found past size() is an unused bit of the last word.
-        return index < size_ ? index : npos;
     }
 
     std::vector<Word> words_;

@@ -2,6 +2,8 @@
 
 // Raw storage helpers for the containers of degitx::core.
 
+#include <degitx/core/compiler.hpp>
+
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -43,19 +45,27 @@ void relocate(T* first, T* last, T* dest) noexcept {
     }
 }
 
-// An owned block of uninitialized storage for `capacity` objects of type T (from
-// std::allocator<T>, so over-aligned types are fine). It never constructs or destroys elements:
-// the owner tracks which slots are alive.
-template <class T>
+// An owned block of uninitialized storage for `capacity` objects of type T (from std::allocator<T>
+// by default, so over-aligned types are fine). It never constructs or destroys elements: the owner
+// tracks which slots are alive. The allocator moves with the block.
+template <class T, class Alloc = std::allocator<T>>
 class RawBuffer {
+    using AllocTraits = std::allocator_traits<Alloc>;
+
+    static_assert(std::is_same_v<typename AllocTraits::value_type, T> &&
+                      std::is_same_v<typename AllocTraits::pointer, T*>,
+                  "the allocator must hand out T*");
+
 public:
-    RawBuffer() noexcept = default;
-    explicit RawBuffer(std::size_t capacity)
-        : data_(capacity == 0 ? nullptr : std::allocator<T>{}.allocate(capacity)),
+    RawBuffer() noexcept(std::is_nothrow_default_constructible_v<Alloc>) = default;
+    explicit RawBuffer(std::size_t capacity, const Alloc& allocator = Alloc())
+        : alloc_(allocator),
+          data_(capacity == 0 ? nullptr : AllocTraits::allocate(alloc_, capacity)),
           capacity_(capacity) {}
 
     RawBuffer(RawBuffer&& other) noexcept
-        : data_(std::exchange(other.data_, nullptr)),
+        : alloc_(other.alloc_),
+          data_(std::exchange(other.data_, nullptr)),
           capacity_(std::exchange(other.capacity_, 0)) {}
     RawBuffer& operator=(RawBuffer&& other) noexcept {
         RawBuffer(std::move(other)).swap(*this);
@@ -66,17 +76,18 @@ public:
 
     ~RawBuffer() {
         if (data_ != nullptr) {
-            std::allocator<T>{}.deallocate(data_, capacity_);
+            AllocTraits::deallocate(alloc_, data_, capacity_);
         }
     }
 
     void swap(RawBuffer& other) noexcept {
+        std::swap(alloc_, other.alloc_);
         std::swap(data_, other.data_);
         std::swap(capacity_, other.capacity_);
     }
 
-    // Hands the block over to the caller, who must return it with std::allocator<T>::deallocate
-    // and the same capacity.
+    // Hands the block over to the caller, who must return it to the same allocator with the same
+    // capacity.
     [[nodiscard]] T* release() noexcept {
         capacity_ = 0;
         return std::exchange(data_, nullptr);
@@ -84,8 +95,10 @@ public:
 
     [[nodiscard]] T* data() const noexcept { return data_; }
     [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
+    [[nodiscard]] const Alloc& allocator() const noexcept { return alloc_; }
 
 private:
+    DEGITX_NO_UNIQUE_ADDRESS Alloc alloc_{};
     T* data_ = nullptr;
     std::size_t capacity_ = 0;
 };

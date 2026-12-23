@@ -4,8 +4,8 @@
 //
 // An Error is 16 bytes (12 on 32-bit targets): a portable category (Errc), the domain of an
 // optional native code (errno, Win32, OpenSSL, SQLite, ...), that native code, and an optional
-// immutable, ref-counted chain of context strings. Creating an Error without text does not
-// allocate; copying one bumps a reference count; adding context is O(1).
+// immutable, ref-counted chain of context strings. Creating an Error without text or with a string
+// literal does not allocate; copying one bumps a reference count at most; adding context is O(1).
 //
 // Errors are values: compare them with `error == Errc::not_found` (category) or `==` between
 // errors (category, domain and native code; the text is not compared).
@@ -16,10 +16,13 @@
 #include <degitx/core/compiler.hpp>
 #include <degitx/core/export.hpp>
 
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace degitx {
@@ -75,6 +78,31 @@ enum class ErrorDomain : std::uint8_t {
 // this returns Errc::unknown.
 [[nodiscard]] DEGITX_API Errc errc_from_win32(std::uint32_t error) noexcept;
 
+// Text that needs no copy because it is there for the whole run: a string literal or another array
+// with static storage. Made at compile time only, like std::format_string, so a local buffer is a
+// compile error rather than a dangling pointer. Take one as a parameter to pass a literal on to an
+// Error: Error fail(StaticText what).
+//
+// The one way to outlive the text is to keep it past the unloading of the shared library it is in.
+class StaticText {
+public:
+    template <std::size_t N>
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions): takes literals
+    consteval StaticText(const char (&text)[N]) : text_(&text[0]) {
+        if (text[N - 1] != '\0') {
+            must_end_with_nul();
+        }
+    }
+
+    [[nodiscard]] constexpr const char* c_str() const noexcept { return text_; }
+
+private:
+    // Not constexpr, so that a call stops the compilation.
+    static void must_end_with_nul();
+
+    const char* text_;
+};
+
 namespace detail {
 
 // One immutable link of an error's context chain. Ref-counted manually (not shared_ptr) to keep
@@ -84,69 +112,72 @@ class ErrorContext;
 DEGITX_API void retain(const ErrorContext* node) noexcept;
 DEGITX_API void release(const ErrorContext* node) noexcept;
 
-// Owning handle of a chain head. constexpr where the chain is empty, so that a text-less
-// Error is a literal type (usable in constant expressions).
-class ErrorContextPtr {
-public:
-    constexpr ErrorContextPtr() noexcept = default;
-    // Adopts one reference to `node`.
-    constexpr explicit ErrorContextPtr(const ErrorContext* node) noexcept : node_(node) {}
-    constexpr ErrorContextPtr(const ErrorContextPtr& other) noexcept : node_(other.node_) {
-        if (node_ != nullptr) {
-            retain(node_);
-        }
-    }
-    constexpr ErrorContextPtr(ErrorContextPtr&& other) noexcept
-        : node_(std::exchange(other.node_, nullptr)) {}
-    constexpr ErrorContextPtr& operator=(const ErrorContextPtr& other) noexcept {
-        ErrorContextPtr copy{other};
-        std::swap(node_, copy.node_);
-        return *this;
-    }
-    constexpr ErrorContextPtr& operator=(ErrorContextPtr&& other) noexcept {
-        ErrorContextPtr moved{std::move(other)};
-        std::swap(node_, moved.node_);
-        return *this;
-    }
-    constexpr ~ErrorContextPtr() {
-        if (node_ != nullptr) {
-            release(node_);
-        }
-    }
-
-    [[nodiscard]] constexpr const ErrorContext* get() const noexcept { return node_; }
-    // Gives up ownership of the reference without releasing it.
-    [[nodiscard]] constexpr const ErrorContext* detach() noexcept {
-        return std::exchange(node_, nullptr);
-    }
-
-private:
-    const ErrorContext* node_ = nullptr;
-};
+// What Error takes as a StaticText or not at all: the array may be a local one.
+template <class Text>
+inline constexpr bool kIsConstArray = std::is_array_v<std::remove_reference_t<Text>> &&
+                                      std::is_const_v<std::remove_reference_t<Text>>;
 
 } // namespace detail
 
 class Error {
 public:
     // A bare category, e.g. Error{Errc::timed_out}. Does not allocate.
-    constexpr explicit Error(Errc code) noexcept : code_(code) {}
+    constexpr explicit Error(Errc code) noexcept : head_(pack(code, ErrorDomain::none)) {}
 
-    // A category with a description of this particular failure, e.g.
-    // Error{Errc::parse_error, "unexpected '}' at 3:5"}. The description replaces the generic
-    // category text in message(). Allocates.
-    DEGITX_API Error(Errc code, std::string_view description);
+    // A category with a description of this particular failure, which replaces the generic category
+    // text in message(). A literal, e.g. Error{Errc::parse_error, "unexpected end"}, is kept by
+    // pointer: nothing is allocated.
+    constexpr Error(Errc code, StaticText description) noexcept
+        : head_(pack(code, ErrorDomain::none)), text_(description.c_str()) {}
+    // Any other string, e.g. std::format("unexpected '{}' at {}", c, offset), is copied. Allocates.
+    template <class Text>
+        requires std::convertible_to<Text, std::string_view> && (!detail::kIsConstArray<Text>)
+    Error(Errc code, Text&& description)
+        : Error(code, CopyText{}, static_cast<std::string_view>(std::forward<Text>(description))) {}
 
     // A native error code. Does not allocate; the OS text is looked up by message().
     constexpr Error(Errc code, ErrorDomain domain, std::int32_t native_code) noexcept
-        : code_(code), domain_(domain), native_(native_code) {}
+        : head_(pack(code, domain)), native_(native_code) {}
+
+    constexpr Error(const Error& other) noexcept
+        : head_(other.head_), native_(other.native_), text_(other.text_) {
+        if (has_chain()) {
+            detail::retain(chain());
+        }
+    }
+    // The moved-from error keeps its category and loses its text.
+    constexpr Error(Error&& other) noexcept
+        : head_(other.head_), native_(other.native_), text_(std::exchange(other.text_, nullptr)) {}
+    constexpr Error& operator=(const Error& other) noexcept {
+        Error copy{other};
+        return *this = std::move(copy);
+    }
+    constexpr Error& operator=(Error&& other) noexcept {
+        if (this != &other) {
+            if (has_chain()) {
+                detail::release(chain());
+            }
+            head_ = other.head_;
+            native_ = other.native_;
+            text_ = std::exchange(other.text_, nullptr);
+        }
+        return *this;
+    }
+    constexpr ~Error() {
+        if (has_chain()) {
+            detail::release(chain());
+        }
+    }
 
     // errno value, categorized with errc_from_errno().
     [[nodiscard]] DEGITX_API static Error from_errno(int error) noexcept;
     // GetLastError() / WSAGetLastError() value, categorized with errc_from_win32().
     [[nodiscard]] DEGITX_API static Error from_win32(std::uint32_t error) noexcept;
 
-    [[nodiscard]] constexpr Errc code() const noexcept { return code_; }
-    [[nodiscard]] constexpr ErrorDomain domain() const noexcept { return domain_; }
+    [[nodiscard]] constexpr Errc code() const noexcept { return static_cast<Errc>(head_ & 0xffU); }
+    [[nodiscard]] constexpr ErrorDomain domain() const noexcept {
+        return static_cast<ErrorDomain>((head_ >> 8) & 0xffU);
+    }
     // 0 when domain() is ErrorDomain::none.
     [[nodiscard]] constexpr std::int32_t native_code() const noexcept { return native_; }
 
@@ -173,19 +204,42 @@ public:
     [[nodiscard]] DEGITX_API std::string message() const;
 
     friend constexpr bool operator==(const Error& a, const Error& b) noexcept {
-        return a.code_ == b.code_ && a.domain_ == b.domain_ && a.native_ == b.native_;
+        return ((a.head_ ^ b.head_) & ~kChain) == 0 && a.native_ == b.native_;
     }
     friend constexpr bool operator==(const Error& error, Errc code) noexcept {
-        return error.code_ == code;
+        return error.code() == code;
     }
 
 private:
-    DEGITX_API Error(const Error& base, detail::ErrorContextPtr context) noexcept;
+    struct CopyText {};
+    DEGITX_API Error(Errc code, CopyText /*tag*/, std::string_view description);
 
-    Errc code_;
-    ErrorDomain domain_ = ErrorDomain::none;
+    // In head_ above the code and the domain: text_ is the address of a chain.
+    static constexpr std::uint32_t kChain = 1U << 16;
+
+    [[nodiscard]] static constexpr std::uint32_t pack(Errc code, ErrorDomain domain) noexcept {
+        return static_cast<std::uint32_t>(code) | (static_cast<std::uint32_t>(domain) << 8);
+    }
+    [[nodiscard]] constexpr bool has_chain() const noexcept {
+        return text_ != nullptr && (head_ & kChain) != 0; // text_ is null after a move
+    }
+    // The head of the chain, one reference to which is this error's. Requires has_chain(). Never
+    // part of a constant expression: a chain is on the heap.
+    [[nodiscard]] const detail::ErrorContext* chain() const noexcept {
+        return reinterpret_cast<const detail::ErrorContext*>(text_);
+    }
+    // Takes over a reference to `chain`; there is none yet.
+    void adopt_chain(const detail::ErrorContext* chain) noexcept {
+        text_ = reinterpret_cast<const char*>(chain);
+        head_ |= kChain;
+    }
+
+    // Errors move through every level of a failing call, so a move is three loads and four stores
+    // and asks nothing: the code, the domain and the flag are one word (as separate bytes a move
+    // took twice as long under MSVC), and one pointer serves both kinds of text.
+    std::uint32_t head_;
     std::int32_t native_ = 0;
-    detail::ErrorContextPtr context_;
+    const char* text_ = nullptr; // a literal, a chain (kChain) or null
 };
 
 static_assert(sizeof(Error) == 8 + sizeof(void*)); // 16 bytes on 64-bit targets

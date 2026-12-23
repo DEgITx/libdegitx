@@ -2,6 +2,8 @@
 
 #include <benchmark/benchmark.h>
 
+#include <string_view>
+
 namespace {
 
 using degitx::Errc;
@@ -67,6 +69,25 @@ void bm_result_chain_error(benchmark::State& state) {
     }
 }
 BENCHMARK(bm_result_chain_error);
+
+void bm_error_from_literal(benchmark::State& state) {
+    for (auto _ : state) {
+        Error error{Errc::parse_error, "the header is cut off"};
+        benchmark::DoNotOptimize(error);
+    }
+}
+BENCHMARK(bm_error_from_literal);
+
+// The same text from a string that is not a literal: copied into a node.
+void bm_error_from_string(benchmark::State& state) {
+    std::string_view text = "the header is cut off";
+    for (auto _ : state) {
+        benchmark::DoNotOptimize(text);
+        Error error{Errc::parse_error, text};
+        benchmark::DoNotOptimize(error);
+    }
+}
+BENCHMARK(bm_error_from_string);
 
 void bm_error_with_context(benchmark::State& state) {
     for (auto _ : state) {

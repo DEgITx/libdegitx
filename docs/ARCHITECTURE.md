@@ -184,7 +184,7 @@ components listed in its "depends on" column. `core` depends on the standard lib
 
 | Component | Namespace | Contents | Depends on | External |
 |---|---|---|---|---|
-| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash) + crc32/crc32c (hardware-accelerated), containers (`Array`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas (`std::pmr`), ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
+| core | `degitx` | platform/compiler macros, assert, `Result`/`Error`, scope_exit, endian/byte I/O, fast hash (rapidhash) + crc32/crc32c (hardware-accelerated), containers (`Array`, `InplaceFunction`, `FunctionRef`, `RingBuffer`, bounded MPMC/SPSC queues, `HashMap`/`HashSet`, `SlotMap`, `BitSet`, `FixedBitSet`, `IntervalSet`, `LruCache`, `ExpiringMap`), `TypeId` without RTTI, estimators (`Ewma`, windowed min/max, `RateMeter`), aligned alloc + arenas (`std::pmr`), ASCII/UTF-8 string utils, UTF-8 ⇄ UTF-16, number parsing (`from_chars`), hex/base64, time (UTC timestamps, RFC 3339/1123/822 parse & format), non-crypto PRNG | — | — |
 | sys | `degitx::sys` | OS error capture, files (read/write, atomic replace), mapped files, dynamic libraries, env, standard paths (incl. Android/iOS sandboxes), CPU info/features, thread naming/affinity, CSPRNG, process info | core | — |
 | log | `degitx::log` | leveled, categorized logging, sinks (console, rotating file, logcat, os_log, OutputDebugString), optional async delivery | core, sys | — |
 | metrics | `degitx::metrics` | counters, gauges, histograms, registry with labels, Prometheus text and JSON snapshot | core, json | — |
@@ -228,13 +228,13 @@ enum class Errc : std::uint8_t {      // portable categories; callers branch on 
 enum class ErrorDomain : std::uint8_t { none, posix, win32, openssl, sqlite, zlib };
 
 class Error {                       // 16 bytes (12 on 32-bit), cheap to move and copy
-    Errc code_;
-    ErrorDomain domain_;
+    std::uint32_t head_;            // Errc, ErrorDomain and the kind of text
     std::int32_t native_;           // errno / GetLastError / WSA / SSL / sqlite code
-    detail::ErrorContextPtr context_; // immutable, ref-counted text chain; null if no text
+    const char* text_;              // a literal, or an immutable, ref-counted text chain, or null
 public:
     constexpr explicit Error(Errc);                    // no allocation, literal type
-    Error(Errc, std::string_view description);         // "unexpected '}' at 3:5"
+    constexpr Error(Errc, StaticText literal);         // "unexpected end": no allocation
+    Error(Errc, /* any other string */);               // copied: std::format("... at {}", i)
     constexpr Error(Errc, ErrorDomain, std::int32_t native);
     static Error from_errno(int);  static Error from_win32(std::uint32_t);
     Errc code() const;  ErrorDomain domain() const;  std::int32_t native_code() const;
@@ -254,9 +254,11 @@ using Status = Result<void>;
   `posix`, `FormatMessageW` in English for `win32`), else the category text; a native code is
   appended as `(domain code)`. Components with their own error tables (OpenSSL, SQLite) attach
   the library's text as context when creating the error.
-- The context chain is allocated **only** when text is attached (cold path). Copying an
+- A description that is a string literal is kept by pointer: no allocation (ADR 0027). `StaticText`
+  accepts literals only, at compile time; every other string is copied.
+- The context chain is allocated **only** when other text is attached (cold path). Copying an
   `Error` bumps an atomic refcount; adding context is O(1) (new head node pointing at the old
-  chain); destroying a chain is iterative. A text-less `Error` is a literal type.
+  chain); destroying a chain is iterative. An `Error` without a chain is a literal type.
 - `Result<T>` mirrors the `std::expected` API: `has_value`, `operator bool`, `operator*`/`->`,
   `value`, `error`, `value_or`, `emplace`, `and_then`, `transform`, `or_else`,
   `transform_error`, all ref qualifications; plus `with_context(what)` and comparison with values,
@@ -311,8 +313,8 @@ using Status = Result<void>;
   poisons memory it is not handing out in AddressSanitizer builds, so use-after-rewind is caught.
 - Allocators (ADR 0025) are a template parameter of the container, `std::allocator` by default, so
   they cost nothing where they are not used. `ResourceAllocator` binds a container to a
-  `memory_resource` at run time and moves with it. `Array`, `HashMap` and `HashSet` take one;
-  the queues follow when a consumer needs them. `RingBuffer` and the others do not take one yet.
+  `memory_resource` at run time and moves with it. `Array`, `HashMap`, `HashSet` and the queues
+  take one. `RingBuffer` and the others do not take one yet.
 - A container with an allocator does not touch it without growth: after `reserve(n)`, holding up
   to n elements allocates nothing, however many come and go (ADR 0026 for hash tables). Such a container is not copied implicitly (`clone()`).
 - No macro changes the layout of a type: parts of one program may be built with different flags.

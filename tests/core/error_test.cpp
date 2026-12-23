@@ -3,10 +3,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <format>
+#include <iterator>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -23,6 +26,68 @@ static_assert(kTimedOut.code() == Errc::timed_out);
 static_assert(kTimedOut.domain() == ErrorDomain::none);
 static_assert(kTimedOut == Errc::timed_out);
 static_assert(Error{Errc::io_error, ErrorDomain::posix, 5} != Error{Errc::io_error});
+
+// With a literal it still is one, so it holds nothing from the heap.
+constexpr Error kTruncated{Errc::parse_error, "the header is cut off"};
+constexpr Error kTruncatedCopy = kTruncated;
+static_assert(kTruncatedCopy == Errc::parse_error);
+static_assert([] {
+    Error a{Errc::busy, "a"};
+    Error b{Errc::closed};
+    b = a;
+    a = Error{Errc::cancelled};
+    b = std::move(a);
+    return b == Errc::cancelled;
+}());
+
+TEST(Error, LiteralIsKeptByPointer) {
+    EXPECT_EQ(kTruncated.message(), "the header is cut off");
+    EXPECT_EQ(kTruncatedCopy.message(), "the header is cut off");
+    EXPECT_EQ((Error{Errc::busy, ""}.message()), "");
+    Error error = kTruncated;
+    const Error moved = std::move(error);
+    EXPECT_EQ(moved.message(), "the header is cut off");
+}
+
+TEST(Error, LiteralUnderContext) {
+    const Error outer = kTruncated.with_context("reading {}", 7).with_context("loading");
+    EXPECT_EQ(outer.message(), "loading: reading 7: the header is cut off");
+    EXPECT_EQ(outer.code(), Errc::parse_error);
+    EXPECT_EQ(kTruncated.message(), "the header is cut off");
+    Error copy = outer;
+    copy = kTruncated; // from a chain to a literal and back
+    EXPECT_EQ(copy.message(), "the header is cut off");
+    copy = outer;
+    EXPECT_EQ(copy.message(), outer.message());
+}
+
+Error with_static_text(degitx::StaticText what) {
+    return Error{Errc::invalid_state, what};
+}
+
+TEST(Error, OtherStringsAreCopied) {
+    const auto dangling = [] {
+        std::vector<Error> errors;
+        std::string text = "a string that lives in a block of its own";
+        char buffer[] = "a local buffer";
+        const char* const pointer = buffer;
+        errors.emplace_back(Errc::busy, text);
+        errors.emplace_back(Errc::busy, std::string_view{text}.substr(2, 6));
+        errors.emplace_back(Errc::busy, buffer);
+        errors.emplace_back(Errc::busy, pointer);
+        errors.push_back(Error{Errc::busy, std::string{"a temporary"}});
+        text.assign(text.size(), '#');
+        std::fill(std::begin(buffer), std::end(buffer) - 1, '#');
+        return errors;
+    }();
+    ASSERT_EQ(dangling.size(), 5U);
+    EXPECT_EQ(dangling[0].message(), "a string that lives in a block of its own");
+    EXPECT_EQ(dangling[1].message(), "string");
+    EXPECT_EQ(dangling[2].message(), "a local buffer");
+    EXPECT_EQ(dangling[3].message(), "a local buffer");
+    EXPECT_EQ(dangling[4].message(), "a temporary");
+    EXPECT_EQ(with_static_text("passed on").message(), "passed on");
+}
 
 TEST(Error, BareCodeMessage) {
     const Error error{Errc::not_found};

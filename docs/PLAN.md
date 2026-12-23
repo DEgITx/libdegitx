@@ -105,7 +105,8 @@ in core: `HashMap` / `HashSet` (open addressing, control-byte groups, heterogene
 `bench/core/hash_map_bench.cpp` and `collections_bench.cpp`; ADR 0022.
 **Stage 15 started** — the base layer of the engine dx: `Array` with an allocator in place of
 `SmallVector`, `ResourceAllocator` (ADR 0025); `HashMap` / `HashSet` with an allocator and a rebuild
-in place (ADR 0026).
+in place (ADR 0026); errors from literals without the heap, queues with an allocator, `FixedBitSet`
+(ADR 0027).
 Living document — update stage status as work lands.
 
 Stage numbers are referenced by `dxdemon/docs/PLAN.md` ("needs from common"); keep them
@@ -487,8 +488,9 @@ the checks every step has to pass, is `docs/MIGRATION-LIBDEGITX.md` in its repos
 - **15b `HashMap` / `HashSet`** (code complete) — an allocator, no implicit copies, a rebuild in
   place (no allocation after `reserve(n)`, also under churn); the small-table lookup turned out to
   be faster than dx's once the order of keys does not repeat; ADR 0026.
-- **15c `Error` from a string literal** without an allocation.
-- **15d** queues with an allocator, `FixedBitSet`.
+- **15c `Error` from a string literal** (code complete) — kept by pointer, no allocation;
+  `StaticText`; ADR 0027.
+- **15d** (code complete) `MpmcQueue` and `SpscQueue` with an allocator, `FixedBitSet`; ADR 0027.
 - **15e** a string with a 22-byte inline buffer and an allocator.
 - **15f** `VirtualArena` over reserved address space, `PoolAllocator`, `PagedArray`, a range
   allocator, hashes with their algorithm in the name (stable, for files).

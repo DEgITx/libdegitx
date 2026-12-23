@@ -24,12 +24,16 @@ namespace detail {
 
 class ErrorContext {
 public:
-    ErrorContext(std::string_view text, bool is_description, const ErrorContext* next)
-        : text_(text), next_(next), is_description_(is_description) {}
+    // Takes over a reference to `next`. `literal` is the description of an error without a chain:
+    // it stands after this node, and only where there is no `next`.
+    ErrorContext(std::string_view text, bool is_description, const ErrorContext* next,
+                 const char* literal)
+        : text_(text), next_(next), literal_(literal), is_description_(is_description) {}
 
     [[nodiscard]] std::string_view text() const noexcept { return text_; }
     [[nodiscard]] bool is_description() const noexcept { return is_description_; }
     [[nodiscard]] const ErrorContext* next() const noexcept { return next_; }
+    [[nodiscard]] const char* literal() const noexcept { return literal_; }
 
     void retain() const noexcept { refs_.fetch_add(1, std::memory_order_relaxed); }
 
@@ -42,6 +46,7 @@ private:
     mutable std::atomic<std::uint32_t> refs_{1};
     std::string text_;
     const ErrorContext* next_; // owns one reference
+    const char* literal_;
     bool is_description_;
 };
 
@@ -58,18 +63,6 @@ void release(const ErrorContext* node) noexcept {
     }
 }
 
-namespace {
-
-// Prepends a node to `chain`, taking over the caller's reference to it.
-ErrorContextPtr make_node(std::string_view text, bool is_description, ErrorContextPtr chain) {
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): adopted by ErrorContextPtr below
-    const auto* node = new ErrorContext(text, is_description, chain.get());
-    // The new node now owns the reference that `chain` held.
-    static_cast<void>(chain.detach());
-    return ErrorContextPtr{node};
-}
-
-} // namespace
 } // namespace detail
 
 // ---------------------------------------------------------------------------------------------
@@ -232,14 +225,10 @@ Errc errc_from_win32(std::uint32_t error) noexcept {
 
 // ---------------------------------------------------------------------------------------------
 
-Error::Error(Errc code, std::string_view description)
-    : code_(code), context_(detail::make_node(description, true, {})) {}
-
-Error::Error(const Error& base, detail::ErrorContextPtr context) noexcept
-    : code_(base.code_),
-      domain_(base.domain_),
-      native_(base.native_),
-      context_(std::move(context)) {}
+Error::Error(Errc code, CopyText /*tag*/, std::string_view description) : Error(code) {
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): intrusive refcount
+    adopt_chain(new detail::ErrorContext(description, true, nullptr, nullptr));
+}
 
 Error Error::from_errno(int error) noexcept {
     return Error{errc_from_errno(error), ErrorDomain::posix, error};
@@ -251,33 +240,46 @@ Error Error::from_win32(std::uint32_t error) noexcept {
 }
 
 Error Error::with_context(std::string_view what) && {
-    return Error{*this, detail::make_node(what, false, std::move(context_))};
+    // Allocated before anything changes hands: if it throws, this error keeps its chain.
+    const bool chained = has_chain();
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): intrusive refcount
+    const auto* const node = new detail::ErrorContext(what, false, chained ? chain() : nullptr,
+                                                      chained ? nullptr : text_);
+    text_ = nullptr; // the node has the text, or the reference, now
+    Error result{code(), domain(), native_};
+    result.adopt_chain(node);
+    return result;
 }
 
 Error Error::with_context(std::string_view what) const& {
-    return Error{*this, detail::make_node(what, false, context_)};
+    return Error{*this}.with_context(what);
 }
 
 std::string Error::message() const {
     std::string text;
-    const detail::ErrorContext* node = context_.get();
-    for (; node != nullptr && !node->is_description(); node = node->next()) {
+    const char* literal = has_chain() ? nullptr : text_;
+    for (const detail::ErrorContext* node = has_chain() ? chain() : nullptr; node != nullptr;
+         node = node->next()) {
         text.append(node->text());
+        if (node->is_description()) {
+            return text;
+        }
         text.append(": ");
+        literal = node->literal();
     }
-    if (node != nullptr) {
-        text.append(node->text());
+    if (literal != nullptr) {
+        text.append(literal);
         return text;
     }
     std::string native_text;
-    if (domain_ == ErrorDomain::posix) {
+    if (domain() == ErrorDomain::posix) {
         native_text = std::generic_category().message(native_);
-    } else if (domain_ == ErrorDomain::win32) {
+    } else if (domain() == ErrorDomain::win32) {
         native_text = detail::platform_win32_message(static_cast<std::uint32_t>(native_));
     }
-    text.append(native_text.empty() ? to_string(code_) : std::string_view{native_text});
-    if (domain_ != ErrorDomain::none) {
-        text.append(std::format(" ({} {})", to_string(domain_), native_));
+    text.append(native_text.empty() ? to_string(code()) : std::string_view{native_text});
+    if (domain() != ErrorDomain::none) {
+        text.append(std::format(" ({} {})", to_string(domain()), native_));
     }
     return text;
 }

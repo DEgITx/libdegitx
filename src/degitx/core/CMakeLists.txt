@@ -12,6 +12,7 @@ degitx_add_component(core
         cpu_relax.hpp
         crc.cpp
         crc.hpp
+        detail/bit_words.hpp
         detail/callable.hpp
         detail/hash_table.hpp
         detail/immortal.hpp
@@ -25,6 +26,7 @@ degitx_add_component(core
         ewma.hpp
         expiring_map.hpp
         export.hpp
+        fixed_bit_set.hpp
         function_ref.hpp
         hash.hpp
         hash_map.hpp

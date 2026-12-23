@@ -11,7 +11,8 @@
 //
 // Bounded by design: try_push() reports a full queue at the point where the caller still knows
 // who is too slow and can decide (drop, retry, spill elsewhere). The capacity is fixed at
-// construction and rounded up to a power of two (minimum 2); memory is allocated once.
+// construction and rounded up to a power of two (minimum 2); memory is allocated once, from Alloc
+// (ResourceAllocator for a memory resource).
 // There is no blocking: the async runtime's Channel builds waiting on top of non-blocking queues.
 //
 // Elements may be any type with a nothrow move constructor and destructor; they are constructed
@@ -45,7 +46,7 @@ DEGITX_DISABLE_PADDING_WARNING_BEGIN
 
 // The positions sit on their own cache lines on purpose (no false sharing between producers and
 // consumers); the padding analysis would have them packed.
-template <class T>
+template <class T, class Alloc = std::allocator<T>>
 class MpmcQueue { // NOLINT(clang-analyzer-optin.performance.Padding)
     static_assert(std::is_object_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>,
                   "MpmcQueue elements must be non-const, non-volatile object types");
@@ -55,10 +56,11 @@ class MpmcQueue { // NOLINT(clang-analyzer-optin.performance.Padding)
 public:
     using value_type = T;
     using size_type = std::size_t;
+    using allocator_type = Alloc;
 
-    // Allocates max(2, bit_ceil(capacity)) cells.
-    explicit MpmcQueue(size_type capacity)
-        : cells_(rounded_capacity(capacity)), mask_(cells_.capacity() - 1) {
+    // Allocates max(2, bit_ceil(capacity)) cells from `allocator`, and never again.
+    explicit MpmcQueue(size_type capacity, const Alloc& allocator = Alloc())
+        : cells_(rounded_capacity(capacity), CellAlloc(allocator)), mask_(cells_.capacity() - 1) {
         for (size_type i = 0; i < cells_.capacity(); ++i) {
             // A cell whose sequence equals its index waits for the producer of that position.
             std::construct_at(cells_.data() + i)->sequence.store(i, std::memory_order_relaxed);
@@ -141,6 +143,8 @@ private:
         [[nodiscard]] T* element() noexcept { return reinterpret_cast<T*>(&storage); }
     };
 
+    using CellAlloc = typename std::allocator_traits<Alloc>::template rebind_alloc<Cell>;
+
     [[nodiscard]] static size_type rounded_capacity(size_type capacity) {
         constexpr size_type kMax = std::bit_floor(
             static_cast<size_type>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(Cell));
@@ -205,7 +209,7 @@ private:
     }
 
     // Read-only after construction; kept apart from the contended positions below.
-    detail::RawBuffer<Cell> cells_;
+    detail::RawBuffer<Cell, CellAlloc> cells_;
     size_type mask_ = 0;
 
     alignas(kDestructiveInterferenceSize) std::atomic<size_type> enqueue_position_{0};

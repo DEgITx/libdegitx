@@ -1,8 +1,10 @@
 #include <degitx/core/cpu_relax.hpp>
 #include <degitx/core/mpmc_queue.hpp>
+#include <degitx/core/resource_allocator.hpp>
 #include <degitx/core/spsc_queue.hpp>
 
 #include <gtest/gtest.h>
+#include <support/counting_resource.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -110,6 +112,34 @@ TEST(SpscQueueTest, CapacityIsRoundedUp) {
     EXPECT_FALSE(single.try_push(2));
     EXPECT_EQ(single.try_pop(), 1);
     EXPECT_TRUE(single.try_push(3));
+}
+
+// One block at construction, from the resource given, and nothing more in use.
+template <class Queue>
+void uses_one_block() {
+    test::CountingResource resource;
+    {
+        Queue queue(100, &resource);
+        EXPECT_EQ(queue.capacity(), 128U);
+        EXPECT_EQ(resource.allocations, 1);
+        for (int lap = 0; lap < 5; ++lap) {
+            for (int i = 0; i < 128; ++i) {
+                ASSERT_TRUE(queue.try_push(i));
+            }
+            ASSERT_FALSE(queue.try_push(0));
+            for (int i = 0; i < 128; ++i) {
+                ASSERT_EQ(queue.try_pop(), i);
+            }
+        }
+        EXPECT_EQ(resource.allocations, 1);
+    }
+    EXPECT_EQ(resource.bytes, 0);
+}
+
+TEST(QueueAllocatorTest, OneBlockFromTheResource) {
+    uses_one_block<MpmcQueue<int, ResourceAllocator<int>>>();
+    uses_one_block<SpscQueue<int, ResourceAllocator<int>>>();
+    static_assert(sizeof(SpscQueue<int>) <= sizeof(SpscQueue<int, ResourceAllocator<int>>));
 }
 
 TEST(QueueDeathTest, HugeCapacityIsChecked) {
