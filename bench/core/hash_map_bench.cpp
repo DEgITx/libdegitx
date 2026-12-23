@@ -134,6 +134,32 @@ void BM_IntLookupHitRandom(benchmark::State& state) {
 BENCHMARK(BM_IntLookupHitRandom<StdIntMap>)->Arg(14)->Arg(1000)->Arg(100000);
 BENCHMARK(BM_IntLookupHitRandom<OurIntMap>)->Arg(14)->Arg(1000)->Arg(100000);
 
+std::uint64_t* value_of(StdIntMap& map, std::uint64_t key) {
+    const auto it = map.find(key);
+    return it == map.end() ? nullptr : &it->second;
+}
+std::uint64_t* value_of(OurIntMap& map, std::uint64_t key) {
+    return map.get(key);
+}
+
+// Each key comes out of the lookup before it: the latency of a lookup, not the throughput.
+template <class Map>
+void BM_IntLookupChained(benchmark::State& state) {
+    const auto keys = random_keys(static_cast<std::size_t>(state.range(0)), 2);
+    Map map;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        map[keys[i]] = keys[(i + 1) % keys.size()];
+    }
+    std::uint64_t key = keys[0];
+    for (auto _ : state) {
+        key = *value_of(map, key);
+    }
+    benchmark::DoNotOptimize(key);
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_IntLookupChained<StdIntMap>)->Arg(1000);
+BENCHMARK(BM_IntLookupChained<OurIntMap>)->Arg(1000);
+
 template <class Map>
 void BM_IntLookupMiss(benchmark::State& state) {
     const auto keys = random_keys(static_cast<std::size_t>(state.range(0)), 3);

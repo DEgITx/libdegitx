@@ -57,7 +57,8 @@ Windows x64, MSVC 19.44, `/O2`, Intel Core Ultra 7 265KF, **pinned to a performa
 | move | 1.3 | 0.7 | 1.2 |
 | assign into memory it has, 12 / 22 / 60 | 4.8 / 3.2 / 3.9 | 1.0 / 1.4 / 1.8 | 2.0 / 1.6 / 2.0 |
 | append a word to a long text | 3.3 | 0.9 | 1.2 |
-| `push_back`, per character of a 12-character string | 2.8 | 3.9 | 4.1 |
+| `push_back`, per character of a 12-character string | 2.8 | 1.0 | 4.1 |
+| short pieces and characters in turn, each | 7.4 | 2.4 | 11.1 |
 | `==`, 12 / 60 | 1.2 / 1.6 | 1.8 / 1.7 | 1.7 / 1.3 |
 | a caption formatted in place | 145 | 104 | 97 |
 
@@ -75,6 +76,12 @@ What it took to get there, for the next type of this kind:
   whole waits for the store buffer: 4 ns per string. Internal functions take a pointer and a size.
 - Copying short text as two overlapping pieces costs the same 4 ns when the target is one place on
   the stack, again and again. The words are put together in registers and stored once.
+- MSVC moves reads out of a branch to the end of a loop. In a loop of `push_back` it read the three
+  words of the heap layout after every character, though the string was inline and a byte of each
+  had just been written: 3 ns of waiting per character. The heap members are now read through
+  `volatile`, which keeps the reads in their branch, and the growth function takes the character by
+  value. Storing whole words instead was as fast, but made `pop_back` followed by `push_back` ten
+  times slower.
 - `alignof(std::max_align_t)` is 8 with MSVC, so a pool with that default passed ordinary 16-byte
   aligned requests to the heap, silently. The default is 16.
 
@@ -87,8 +94,7 @@ after). Measure on both kinds.
 
 ## Consequences
 - Amends "no own string class" of ARCHITECTURE 6.4.
-- Slower than dx: `push_back` one character at a time (by about 1 ns, level with `std`), comparing
-  short strings (0.5 ns), ranges among a hundred (7 ns).
+- Slower than dx: comparing short strings (0.5 ns), ranges among a hundred (7 ns).
 - On an efficiency core, copying or making a short string in the same place on the stack over and
   over takes 5 ns, where `std::string` takes 1 for a copy and 4 to make one of 12 characters (dx: 5
   to 9): the tag is one byte of a word just written. Reading it as a word cures that and slows down

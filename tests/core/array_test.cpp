@@ -250,6 +250,37 @@ TEST_F(ArrayTest, PushBackOfOwnElementDuringGrowth) {
     EXPECT_EQ(v[3], "first-long-enough-to-allocate");
 }
 
+// Elements that cannot throw take another way through growth than those above.
+TEST_F(ArrayTest, NothrowElementsGrowFromTheirOwnElements) {
+    Array<int> numbers;
+    Array<std::unique_ptr<int>, 2> owners;
+    for (int i = 0; i < 1000; ++i) {
+        numbers.push_back(numbers.empty() ? 7 : numbers.front());
+        const auto& added = owners.emplace_back(std::make_unique<int>(i));
+        EXPECT_EQ(&added, &owners.back());
+    }
+    EXPECT_EQ(numbers, Array<int>(1000, 7));
+    owners.shrink_to_fit();
+    owners.push_back(std::move(owners.front())); // the argument is in the block that goes away
+    EXPECT_EQ(owners.front(), nullptr);
+    EXPECT_EQ(*owners.back(), 0);
+    for (int i = 1; i < 1000; ++i) {
+        EXPECT_EQ(*owners[static_cast<std::size_t>(i)], i);
+    }
+}
+
+TEST_F(ArrayTest, FailedAllocationLeavesTheArgumentAlone) {
+    std::pmr::memory_resource* const none = std::pmr::null_memory_resource();
+    Array<std::unique_ptr<int>, 1, PmrAllocator<std::unique_ptr<int>>> owners(none);
+    owners.push_back(std::make_unique<int>(1));
+    auto second = std::make_unique<int>(2);
+    EXPECT_THROW(owners.push_back(std::move(second)), std::bad_alloc);
+    ASSERT_NE(second, nullptr); // NOLINT(bugprone-use-after-move): it was not moved
+    EXPECT_EQ(*second, 2);
+    ASSERT_EQ(owners.size(), 1U);
+    EXPECT_EQ(*owners.front(), 1);
+}
+
 TEST_F(ArrayTest, EmplaceInTheMiddle) {
     Array<Tracked, 8> v;
     for (int i = 0; i < 4; ++i) {

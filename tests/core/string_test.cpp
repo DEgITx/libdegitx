@@ -236,6 +236,29 @@ TEST(StringTest, ShrinkToFitKeepsALongText) {
     EXPECT_EQ(resource.allocations, allocations);
 }
 
+// Characters and pieces take turns, inline, over the border to the heap and in a block.
+TEST(StringTest, BuiltFromCharactersAndPieces) {
+    for (std::size_t length = 0; length <= 40; ++length) {
+        String text;
+        std::string expected;
+        for (int i = 0; i < 12; ++i) {
+            text.append(letters(length % 7));
+            expected += letters(length % 7);
+            text.push_back(static_cast<char>('0' + i % 10));
+            expected.push_back(static_cast<char>('0' + i % 10));
+            expect_text(text, expected);
+            text.append(letters(length));
+            expected += letters(length);
+            expect_text(text, expected);
+            text.pop_back();
+            expected.pop_back();
+            text.push_back(text.empty() ? '-' : text.front());
+            expected.push_back(expected.empty() ? '-' : expected.front());
+            expect_text(text, expected);
+        }
+    }
+}
+
 TEST(StringTest, GrowsGeometrically) {
     CountingResource resource;
     ArenaString text(&resource);

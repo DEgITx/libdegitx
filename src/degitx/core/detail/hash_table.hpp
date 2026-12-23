@@ -489,12 +489,22 @@ public:
 
     // --- Lookup -------------------------------------------------------------------------------
 
-    // find_slot() and find() are forced inline, though not tiny: MSVC calls them out of line
-    // otherwise (it does not inline a safebuffers function on its own), which costs a lookup in a
-    // small table 25% (ADR 0022).
+    // These are forced inline, though not tiny: MSVC calls them out of line otherwise (it does not
+    // inline a safebuffers function on its own), which costs a lookup in a small table 25%
+    // (ADR 0022).
     template <class K>
     [[nodiscard]] DEGITX_FORCEINLINE DEGITX_DETAIL_HASH_TABLE_NO_GS value_type*
     find_slot(const K& key) const {
+        return find_as(key, [](value_type& element) noexcept { return std::addressof(element); });
+    }
+
+    // project(element) for the element of `key`, a pointer, or null. The projection is applied
+    // where the element is found: `slot ? &slot->second : nullptr` after the lookup becomes a
+    // conditional move, which everything that needs the value waits for (0.5 ns).
+    template <class K, class Project>
+    [[nodiscard]] DEGITX_FORCEINLINE DEGITX_DETAIL_HASH_TABLE_NO_GS auto
+    find_as(const K& key, const Project& project) const
+        -> std::invoke_result_t<const Project&, value_type&> {
         if (size_ == 0) {
             return nullptr;
         }
@@ -506,7 +516,7 @@ public:
             for (const std::size_t i : group.match(h2)) {
                 value_type* const slot = slots_ + base + i;
                 if (equal_(Policy::key(*slot), key)) {
-                    return slot;
+                    return project(*slot);
                 }
             }
             if (group.match_empty()) {
@@ -784,20 +794,20 @@ private:
     }
 
     // Groups in triangular steps from the one h1 selects: 0, +1, +2, +3, ... (mod group count).
+    // Counted in slots: bit 7 of the hash, the lowest of h1, lands on the bit worth one group.
     class Probe {
     public:
         Probe(std::uint64_t hash, std::size_t capacity) noexcept
-            : mask_((capacity / kGroupWidth) - 1),
-              group_(static_cast<std::size_t>(hash >> 7) & mask_) {}
-        [[nodiscard]] std::size_t base() const noexcept { return group_ * kGroupWidth; }
+            : mask_(capacity - kGroupWidth), base_(static_cast<std::size_t>(hash >> 3) & mask_) {}
+        [[nodiscard]] std::size_t base() const noexcept { return base_; }
         void next() noexcept {
-            ++step_;
-            group_ = (group_ + step_) & mask_;
+            step_ += kGroupWidth;
+            base_ = (base_ + step_) & mask_;
         }
 
     private:
         std::size_t mask_;
-        std::size_t group_;
+        std::size_t base_;
         std::size_t step_ = 0;
     };
 

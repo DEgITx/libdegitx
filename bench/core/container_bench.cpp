@@ -78,6 +78,22 @@ BENCHMARK(BM_Grow<degitx::Array<Matrix>>)->Arg(1000);
 BENCHMARK(BM_Grow<std::vector<std::unique_ptr<int>>>)->Arg(1000);
 BENCHMARK(BM_Grow<degitx::Array<std::unique_ptr<int>>>)->Arg(1000);
 
+// The same with an argument, which must not be forced into memory by the growth it may cause.
+template <class Vector>
+void BM_GrowPush(benchmark::State& state) {
+    for (auto _ : state) {
+        Vector v;
+        for (std::uint64_t i = 0; i < 1000; ++i) {
+            v.push_back(i);
+        }
+        benchmark::DoNotOptimize(v.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 1000);
+}
+BENCHMARK(BM_GrowPush<std::vector<std::uint64_t>>);
+BENCHMARK(BM_GrowPush<degitx::Array<std::uint64_t>>);
+
 template <class Vector>
 void BM_RefillReserved(benchmark::State& state) {
     Vector v;

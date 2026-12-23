@@ -156,17 +156,17 @@ public:
     }
 
     // The value of `key`, or null.
-    [[nodiscard]] V* get(const K& key) { return value_of(table_.find_slot(key)); }
-    [[nodiscard]] const V* get(const K& key) const { return value_of(table_.find_slot(key)); }
+    [[nodiscard]] V* get(const K& key) { return table_.find_as(key, ValueOf{}); }
+    [[nodiscard]] const V* get(const K& key) const { return table_.find_as(key, ValueOf{}); }
     template <class K2>
         requires Table::kTransparent
     [[nodiscard]] V* get(const K2& key) {
-        return value_of(table_.find_slot(key));
+        return table_.find_as(key, ValueOf{});
     }
     template <class K2>
         requires Table::kTransparent
     [[nodiscard]] const V* get(const K2& key) const {
-        return value_of(table_.find_slot(key));
+        return table_.find_as(key, ValueOf{});
     }
 
     // --- Insertion ----------------------------------------------------------------------------
@@ -292,9 +292,11 @@ private:
         });
     }
 
-    [[nodiscard]] static V* value_of(value_type* slot) noexcept {
-        return slot != nullptr ? &slot->second : nullptr;
-    }
+    struct ValueOf {
+        [[nodiscard]] V* operator()(value_type& element) const noexcept {
+            return std::addressof(element.second);
+        }
+    };
 
     Table table_;
 };

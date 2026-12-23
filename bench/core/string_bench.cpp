@@ -105,6 +105,24 @@ void BM_StringAppendWords(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 200);
 }
 
+// A name put together from short pieces and characters: stays inside a String.
+template <class S>
+void BM_StringParts(benchmark::State& state) {
+    constexpr std::string_view kPieces[] = {"res", "albedo", "x", "mip7"};
+    std::size_t i = 0;
+    for (auto _ : state) {
+        S text;
+        text.append(kPieces[i % 4]);
+        text.push_back('.');
+        text.append(kPieces[(i + 1) % 4]);
+        text.push_back('_');
+        text.append(kPieces[(i + 2) % 4]);
+        ++i;
+        benchmark::DoNotOptimize(text.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 5);
+}
+
 template <class S>
 void BM_StringCompare(benchmark::State& state) {
     std::vector<S> source;
@@ -167,6 +185,8 @@ DEGITX_STRING_BENCH(BM_StringPushBack);
 DEGITX_STRING_BENCH(BM_StringCompare);
 BENCHMARK(BM_StringAppendWords<degitx::String>);
 BENCHMARK(BM_StringAppendWords<std::string>);
+BENCHMARK(BM_StringParts<degitx::String>);
+BENCHMARK(BM_StringParts<std::string>);
 BENCHMARK(BM_StringCaption<degitx::String>);
 BENCHMARK(BM_StringCaption<std::string>);
 BENCHMARK(BM_StringLocalCaption<degitx::FixedString<63>>);

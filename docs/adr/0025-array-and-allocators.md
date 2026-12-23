@@ -65,6 +65,15 @@ to 736 ns against `SmallVector`; JSON and bencode, which keep their stacks in `A
 ±3% of before. Against dx's own array `Array` is level or faster, except that filling reserved room
 with 64-byte matrices is 14% slower under MSVC (as fast as `std::vector` there).
 
+**Growth without references.** `emplace_back` used to pass its arguments by reference to a function
+that is not inlined and builds the element in the new block. The argument then has to live in
+memory, and compilers read data, size and capacity back after every element. Elements that cannot
+throw are now built in the caller, between two calls that know nothing of them: one allocates, one
+moves the old elements. Order and guarantees are the same. Per `uint64`, 1000 pushed into an empty
+array, on a performance core: MSVC 0.89 to 0.69 ns (dx 0.72), GCC 0.68 to 0.42, Clang 0.88 to 0.68;
+with dx's counting allocator behind a `memory_resource` 1.20 to 0.98 (dx 0.98). Vertices pushed from
+six places of a function: 1.16 to 0.75 (dx 0.75).
+
 ## Consequences
 - Consumers write `Array<T, N>` for `SmallVector<T, N>` and `clone()` where they copied. librats and
   dxdemon did not use `SmallVector`.

@@ -307,7 +307,18 @@ public:
     template <class... Args>
     T& emplace_back(Args&&... args) {
         if (size_ == capacity_) [[unlikely]] {
-            return grow_and_emplace(size_, std::forward<Args>(args)...);
+            // The new element is built here, not in a function that gets references to the
+            // arguments: they would have to live in memory, and MSVC then reads data, size and
+            // capacity back after every element (a third of the time of filling an array).
+            if constexpr (std::is_nothrow_move_constructible_v<T> &&
+                          std::is_nothrow_constructible_v<T, Args...>) {
+                T* const block = allocate_grown();
+                T* const added = std::construct_at(block + size_, std::forward<Args>(args)...);
+                move_into_grown(block);
+                return *added;
+            } else {
+                return grow_and_emplace(size_, std::forward<Args>(args)...);
+            }
         }
         T* element = std::construct_at(data_ + size_, std::forward<Args>(args)...);
         ++size_;
@@ -605,8 +616,24 @@ private:
         capacity_ = std::exchange(other.capacity_, N);
     }
 
-    // Slow path of emplace_back/emplace on a full array. The new element is constructed in
-    // the new block before the old elements move, because the arguments may refer to them.
+    // The two halves of growing by one element that the caller builds in between, at index size_
+    // of the new block, before the old elements move: its arguments may refer to them. Nothing may
+    // throw after the allocation.
+    [[nodiscard]] DEGITX_NOINLINE T* allocate_grown() {
+        return AllocTraits::allocate(alloc_, next_capacity(1));
+    }
+    DEGITX_NOINLINE void move_into_grown(T* block) noexcept {
+        const size_type new_capacity = next_capacity(1); // what allocate_grown() asked for
+        detail::relocate(data_, data_ + size_, block);
+        release_heap();
+        data_ = block;
+        capacity_ = new_capacity;
+        ++size_;
+    }
+
+    // The same for elements that may throw, and for emplace() in the middle. The new element is
+    // constructed in the new block before the old elements move, because the arguments may refer to
+    // them.
     template <class... Args>
     DEGITX_NOINLINE T& grow_and_emplace(size_type index, Args&&... args) {
         const size_type new_capacity = next_capacity(1);

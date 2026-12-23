@@ -13,7 +13,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - An allocator parameter, and `PmrAllocator` for a `std::pmr::memory_resource` that moves
     with the container.
   - `append`, `erase_unordered`, `clone`, `get_allocator`.
-  - Growing moves and destroys the elements in one pass.
+  - Growing moves and destroys the elements in one pass, and `push_back` / `emplace_back` in a loop
+    keep the array in registers.
   - Breaking: `json::Writer`, `json::Decoder` and `bencode::Writer` can be moved but not copied.
 - `core`: `HashMap` and `HashSet` stop allocating once they have room (ADR 0026).
   - After `reserve(n)` no sequence of inserts and erases that stays within n elements allocates: the

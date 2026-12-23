@@ -87,7 +87,15 @@ A rebuild at 3/4 of the slots, µs, through a new block and in place:
 - Pointers and iterators to elements were never safe across an insert that rebuilds, and that can
   happen below the reserved size, as before. `reserve` saves allocations, not addresses.
 - In a chain where each lookup waits for the last, dx's table is up to 3 ns faster while it is no
-  more than half full: it has no group of control bytes to load and compare. Fuller, they are level.
+  more than a third full (it takes twice the slots): it has no group of control bytes to load and
+  compare, and the CPU guesses the slot. Fuller, they are level. On a performance core, 1000 keys:
+  6.6 against 9.1 ns; 1700 keys: 9.7 against 8.9. This is the price of comparing 16 slots at once:
+  with a hash that costs nothing it would still be 6.9. A cheaper hash for integers was tried and
+  rejected. One multiplication folded to 64 bits saves 0.5 ns, but keys in steps of 4096 (aligned
+  addresses, packed handles) then visit twice the groups; the mixers that spread such keys as well
+  as `hash_mix` cost as much as it does.
+- `get()` takes the address of the value where the key is found, and probes count in slots: a hit
+  among 1000 keys went from 2.1 to 1.7 ns, the chain above from 9.5 to 9.1.
 - Replacing an element costs up to a quarter more than in dx's table where ours has half the slots
   (100 to 800 elements above). Given the same slots ours is 19–28% faster (26.7 against 36.9 ns with
   100 elements, 29.2 against 36.0 with 800).

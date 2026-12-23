@@ -295,10 +295,11 @@ public:
                 return;
             }
         } else {
-            const size_type old_size = rep_.heap.size;
-            if (text.size() <= heap_capacity() - old_size) {
-                detail::copy_text(rep_.heap.data + old_size, text.data(), text.size());
-                set_heap_size(old_size + text.size());
+            const Heap heap = read_heap();
+            if (text.size() <= capacity_of(heap) - heap.size) {
+                detail::copy_text(heap.data + heap.size, text.data(), text.size());
+                heap.data[heap.size + text.size()] = '\0';
+                rep_.heap.size = heap.size + text.size();
                 return;
             }
         }
@@ -346,14 +347,15 @@ public:
                 return;
             }
         } else {
-            const size_type old_size = rep_.heap.size;
-            if (old_size < heap_capacity()) {
-                rep_.heap.data[old_size] = c;
-                set_heap_size(old_size + 1);
+            const Heap heap = read_heap();
+            if (heap.size < capacity_of(heap)) {
+                heap.data[heap.size] = c;
+                heap.data[heap.size + 1] = '\0';
+                rep_.heap.size = heap.size + 1;
                 return;
             }
         }
-        grow_and_append(&c, 1);
+        grow_and_push(c);
     }
 
     void pop_back() noexcept {
@@ -463,8 +465,18 @@ private:
         assume_inline(room);
         return kInlineCapacity - room;
     }
-    [[nodiscard]] size_type heap_capacity() const noexcept {
-        return static_cast<size_type>(rep_.heap.capacity & ~kHeapFlag);
+    [[nodiscard]] static size_type capacity_of(const Heap& heap) noexcept {
+        return static_cast<size_type>(heap.capacity & ~kHeapFlag);
+    }
+    [[nodiscard]] size_type heap_capacity() const noexcept { return capacity_of(rep_.heap); }
+
+    // The heap members, read here and nowhere earlier. MSVC moves plain reads of them out of the
+    // branch, to the end of a loop that appends, and there an inline string has just had single
+    // bytes of the same words written: every read waits for the byte to reach the cache (a failed
+    // store forwarding, 3 ns per character). Volatile reads stay where they are.
+    [[nodiscard]] Heap read_heap() const noexcept {
+        const volatile Heap& heap = rep_.heap;
+        return {.data = heap.data, .size = heap.size, .capacity = heap.capacity};
     }
 
     // Tells the compiler what the tag implies. Otherwise GCC sees inline sizes below zero or above
@@ -578,6 +590,9 @@ private:
         adopt(next);
         set_size(count + extra);
     }
+
+    // Takes the character by value: a reference to it would keep it in memory in the caller's loop.
+    DEGITX_NOINLINE void grow_and_push(char c) { grow_and_append(&c, 1); }
 
     // Leaves an empty inline string.
     void release_heap() noexcept {
