@@ -216,7 +216,15 @@ TEST(VirtualArenaTest, WorksAsAMemoryResource) {
 
 template <class Arena>
 class ArenaHelpersTest : public testing::Test {};
-using Arenas = testing::Types<MonotonicArena, VirtualArena>;
+// Tags, not the arenas themselves: GTest takes the typeid of its type parameters, and the shared
+// library does not export the type_info of the arenas (ADR 0020).
+struct UseMonotonicArena {
+    using Arena = MonotonicArena;
+};
+struct UseVirtualArena {
+    using Arena = VirtualArena;
+};
+using Arenas = testing::Types<UseMonotonicArena, UseVirtualArena>;
 TYPED_TEST_SUITE(ArenaHelpersTest, Arenas);
 
 TYPED_TEST(ArenaHelpersTest, CreateObjectsAndArrays) {
@@ -224,7 +232,7 @@ TYPED_TEST(ArenaHelpersTest, CreateObjectsAndArrays) {
         int value;
         Node* next;
     };
-    TypeParam arena(std::size_t{1} << 16U);
+    typename TypeParam::Arena arena(std::size_t{1} << 16U);
     std::memset(arena_array_for_overwrite<char>(arena, 1000).data(), 0xFF, 1000);
     arena.reset();
     const std::span<int> zeros = arena_array<int>(arena, 200);
