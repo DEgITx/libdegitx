@@ -35,7 +35,9 @@ bool virtual_commit(std::byte* address, std::size_t size) noexcept {
 void virtual_decommit(std::byte* address, std::size_t size) noexcept {
     // A new mapping in place of the old one drops the pages at once on every system; what
     // MADV_DONTNEED does differs between Linux and macOS.
-    static_cast<void>(::mmap(address, size, PROT_NONE, kReserveFlags | MAP_FIXED, -1, 0));
+    // If the system refuses, the pages stay as they are: memory not given back, nothing worse.
+    [[maybe_unused]] const void* const mapped =
+        ::mmap(address, size, PROT_NONE, kReserveFlags | MAP_FIXED, -1, 0);
 }
 
 void virtual_release(std::byte* address, std::size_t size) noexcept {
