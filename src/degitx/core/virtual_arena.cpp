@@ -18,6 +18,8 @@ constexpr std::size_t kMaxReserve = (std::numeric_limits<std::size_t>::max)() / 
 
 } // namespace
 
+VirtualArena::VirtualArena() noexcept = default;
+
 VirtualArena::VirtualArena(std::size_t reserve_bytes, std::size_t commit_step) noexcept {
     if (reserve_bytes == 0 || reserve_bytes > kMaxReserve) {
         return;

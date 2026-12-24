@@ -59,8 +59,9 @@ public:
         std::size_t used_ = 0;
     };
 
-    // Reserves nothing: every allocation fails.
-    VirtualArena() noexcept = default;
+    // Reserves nothing: every allocation fails. Defined in the .cpp, because an inline constructor
+    // needs the vtable, which a shared library does not export (ADR 0020).
+    DEGITX_API VirtualArena() noexcept;
 
     // Reserves at least `reserve_bytes` of address space. If the system refuses, reserved() is 0
     // and every allocation fails.
