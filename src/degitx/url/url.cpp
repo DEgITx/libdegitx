@@ -322,10 +322,12 @@ Result<Url> Parser::run(std::string text, bool require_scheme) {
         i = end;
     }
 
-    std::size_t path_end = s.find_first_of("?#", i);
-    path_end = path_end == kNpos ? s.size() : path_end;
-    if (const std::size_t bad = find_invalid(s, i, path_end, detail::kPath); bad != kNpos) {
-        return parse_failure("invalid character in the path", bad);
+    // One pass: '?' and '#' are not path characters, so the check stops where the path ends.
+    std::size_t path_end = find_invalid(s, i, s.size(), detail::kPath);
+    if (path_end == kNpos) {
+        path_end = s.size();
+    } else if (s[path_end] != '?' && s[path_end] != '#') {
+        return parse_failure("invalid character in the path", path_end);
     }
     if (!url.has_scheme() && !url.has_authority()) {
         // path-noscheme: a ':' in the first segment would make it a scheme.
@@ -339,10 +341,11 @@ Result<Url> Parser::run(std::string text, bool require_scheme) {
     i = path_end;
 
     if (i < s.size() && s[i] == '?') {
-        std::size_t end = s.find('#', i + 1);
-        end = end == kNpos ? s.size() : end;
-        if (const std::size_t bad = find_invalid(s, i + 1, end, detail::kQuery); bad != kNpos) {
-            return parse_failure("invalid character in the query", bad);
+        std::size_t end = find_invalid(s, i + 1, s.size(), detail::kQuery);
+        if (end == kNpos) {
+            end = s.size();
+        } else if (s[end] != '#') {
+            return parse_failure("invalid character in the query", end);
         }
         url.query_ = range(i + 1, end);
         url.flags_ |= Url::kHasQuery;

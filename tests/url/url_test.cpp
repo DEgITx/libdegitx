@@ -208,6 +208,24 @@ TEST(UrlTest, RejectsMalformedText) {
 }
 
 // RFC 3986 §5.4.1 and §5.4.2, against the base of §5.4.
+// The parser finds the end of the path and of the query while it checks their characters.
+TEST(UrlTest, ErrorsPointAtTheFirstBadCharacter) {
+    const auto message = [](std::string_view text) {
+        const Result<Url> url = Url::parse(text);
+        return url ? std::string("parsed") : url.error().message();
+    };
+    constexpr std::string_view kPath = "URL: invalid character in the path at offset 9";
+    constexpr std::string_view kQuery = "URL: invalid character in the query at offset 10";
+    EXPECT_EQ(message("http://h/ ?q#f"), kPath);
+    EXPECT_EQ(message("http://h/%?41"), kPath); // the escape does not go on behind the '?'
+    EXPECT_EQ(message("http://h/%4#1"), kPath);
+    EXPECT_EQ(message("http://h/%4"), kPath);
+    EXPECT_EQ(message("http://h/? #f"), kQuery);
+    EXPECT_EQ(message("http://h/?%#41"), kQuery);
+    EXPECT_EQ(message("http://h/?%4#1"), kQuery);
+    EXPECT_EQ(message("http://h/%41?%41?/#%41?/"), "parsed");
+}
+
 TEST(UrlTest, ResolvesTheRfcExamples) {
     const Url base = parsed("http://a/b/c/d;p?q");
     const std::pair<std::string_view, std::string_view> examples[] = {
