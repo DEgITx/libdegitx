@@ -9,7 +9,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - Breaking: `small_vector.hpp` is gone. Migration: include `array.hpp`, write `Array<T, N>`.
   - Breaking: it is not copied implicitly. Migration: `b = a.clone()`, or `b.assign(a.begin(),
     a.end())` to keep the block of b.
-  - N may be 0, the default: an array of three pointers with everything on the heap.
+  - N may be 0, the default: an array of three pointers with everything on the heap. The element
+    type may then be incomplete where the array is a member: `struct Node { Array<Node> children; };`.
   - An allocator parameter, and `PmrAllocator` for a `std::pmr::memory_resource` that moves
     with the container.
   - `append`, `erase_unordered`, `clone`, `get_allocator`.

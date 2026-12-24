@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <memory_resource>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -576,6 +577,50 @@ TEST_F(ArrayTest, HeapOnlyMovesNeverTouchElements) {
     EXPECT_EQ(ThrowingMoveTracked::counters.moved, moved);
     b = Array<ThrowingMoveTracked>(); // gives the block back
     EXPECT_EQ(b.capacity(), 0U);
+}
+
+// Trees: the element type is incomplete where the array is a member of it.
+struct Node {
+    int id = 0;
+    Array<Node> children;
+};
+struct ResourceNode {
+    explicit ResourceNode(std::pmr::memory_resource* resource) : children(resource) {}
+    Array<ResourceNode, 0, PmrAllocator<ResourceNode>> children;
+};
+static_assert(std::is_nothrow_move_constructible_v<Node>);
+static_assert(std::is_nothrow_move_assignable_v<Node>);
+static_assert(!std::is_copy_constructible_v<Node>);
+
+int sum_of_ids(const Node& node) {
+    int sum = node.id;
+    for (const Node& child : node.children) {
+        sum += sum_of_ids(child);
+    }
+    return sum;
+}
+
+TEST_F(ArrayTest, ElementsMayHoldArraysOfTheirOwnType) {
+    Node root{.id = 1, .children = {}};
+    for (int i = 0; i < 20; ++i) { // grows, which moves whole subtrees
+        Node& child = root.children.emplace_back(Node{.id = 10, .children = {}});
+        child.children.push_back(Node{.id = 100, .children = {}});
+    }
+    EXPECT_EQ(sum_of_ids(root), 1 + (20 * 110));
+    const Node* const block = root.children.data();
+    Node moved = std::move(root);
+    EXPECT_EQ(moved.children.data(), block);
+    moved.children.erase(moved.children.begin(), moved.children.begin() + 15);
+    moved.children.resize(6);
+    EXPECT_EQ(sum_of_ids(moved), 1 + (5 * 110));
+
+    CountingResource resource;
+    {
+        ResourceNode tree(&resource);
+        tree.children.emplace_back(&resource).children.emplace_back(&resource);
+        EXPECT_EQ(resource.allocations, 2);
+    }
+    EXPECT_EQ(resource.bytes, 0);
 }
 
 TEST_F(ArrayTest, OwnElementsAsArgumentsDuringGrowth) {

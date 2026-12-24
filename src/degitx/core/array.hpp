@@ -19,6 +19,8 @@
 //   - Size overflow (more than max_size() elements) is a checked failure (DEGITX_CHECK), not
 //     std::length_error. Out of memory is what the allocator makes of it: std::bad_alloc from
 //     std::allocator, i.e. fatal for code built on degitx (ARCHITECTURE 6.3).
+//   - With N = 0 the element type may be incomplete where the array is a member, as in a tree:
+//     struct Node { Array<Node> children; };
 //   - Alloc supplies memory only: elements are constructed directly, without
 //     allocator_traits::construct. It must move with the container (ADR 0025), so
 //     std::pmr::polymorphic_allocator is rejected: use PmrAllocator.
@@ -77,8 +79,6 @@ class Array {
 
     static_assert(std::is_object_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>,
                   "Array elements must be non-const, non-volatile object types");
-    static_assert(std::is_nothrow_destructible_v<T>,
-                  "Array elements must not throw on destruction");
     static_assert(std::is_same_v<typename AllocTraits::value_type, T> &&
                       std::is_same_v<typename AllocTraits::pointer, T*>,
                   "the allocator must hand out T*");
@@ -87,7 +87,11 @@ class Array {
                   "the allocator must move with the array (PmrAllocator instead of "
                   "std::pmr::polymorphic_allocator), or a move would copy the elements");
 
-    static constexpr bool kNothrowMove = N == 0 || std::is_nothrow_move_constructible_v<T>;
+    // Nothing in the class itself may ask for more of T than its name (see the header comment):
+    // that is left to the member functions. The disjunction does not look at T when N is 0; `||`
+    // would.
+    static constexpr bool kNothrowMove =
+        std::disjunction_v<std::bool_constant<N == 0>, std::is_nothrow_move_constructible<T>>;
 
 public:
     using value_type = T;
@@ -164,6 +168,8 @@ public:
     }
 
     ~Array() {
+        static_assert(std::is_nothrow_destructible_v<T>,
+                      "Array elements must not throw on destruction");
         clear();
         release_heap();
     }
@@ -508,7 +514,9 @@ public:
 
 private:
     // The first block of an array without inline storage: a cache line of elements, at least 4.
-    static constexpr size_type kFirstCapacity = (std::max)(std::size_t{4}, 64 / sizeof(T));
+    [[nodiscard]] static constexpr size_type first_capacity() noexcept {
+        return (std::max)(size_type{4}, 64 / sizeof(T)); // NOLINT(bugprone-sizeof-expression)
+    }
 
     // An allocated block that is not the array's yet: freed if an element throws.
     struct Block {
@@ -559,7 +567,7 @@ private:
         DEGITX_CHECK_MSG(extra <= max_size() - size, "Array: size overflow");
         const size_type required = size + extra;
         if (capacity == 0) {
-            return (std::max)(required, kFirstCapacity);
+            return (std::max)(required, first_capacity());
         }
         const size_type doubled = capacity > max_size() / 2 ? max_size() : capacity * 2;
         return (std::max)(required, doubled);
