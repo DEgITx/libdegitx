@@ -11,9 +11,20 @@ namespace degitx::detail {
 // Parameter type of a type-erased trampoline for a signature parameter `T`: small trivially
 // copyable values are passed by value (in registers), everything else by reference, so a
 // by-value `std::string` parameter is moved exactly once from the caller to the target.
+// References are passed as they are: what they refer to may be an incomplete type.
 template <class T>
-using ForwardParam =
-    std::conditional_t<std::is_trivially_copyable_v<T> && sizeof(T) <= 2 * sizeof(void*), T, T&&>;
+struct ForwardParamOf {
+    using Type =
+        std::conditional_t<std::is_trivially_copyable_v<T> && sizeof(T) <= 2 * sizeof(void*), T,
+                           T&&>;
+};
+template <class T>
+    requires std::is_reference_v<T>
+struct ForwardParamOf<T> {
+    using Type = T;
+};
+template <class T>
+using ForwardParam = typename ForwardParamOf<T>::Type;
 
 // std::invoke_r is C++23.
 template <class R, class F, class... Args>

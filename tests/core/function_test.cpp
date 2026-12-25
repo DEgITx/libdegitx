@@ -132,6 +132,34 @@ static_assert(std::is_nothrow_move_constructible_v<InplaceFunction<void()>>);
 static_assert(!std::is_copy_constructible_v<InplaceFunction<void()>>);
 static_assert(!std::is_constructible_v<InplaceFunction<int()>, decltype([] {})>);
 
+// A class whose callbacks take a type that is only declared so far, often the class that owns it.
+struct Later;
+struct LaterCallbacks {
+    InplaceFunction<int(Later&)> owned;
+    InplaceFunction<int(const Later&, Later&&)> two;
+    int call(FunctionRef<int(Later&)> ref, Later& later) {
+        const int first = ref(later);
+        return first + owned(later);
+    }
+};
+struct Later {
+    int value = 7;
+};
+
+TEST(InplaceFunctionTest, TakesReferencesToIncompleteTypes) {
+    LaterCallbacks callbacks;
+    callbacks.owned = [](Later& later) {
+        return ++later.value;
+    };
+    callbacks.two = [](const Later& a, Later&& b) {
+        return a.value + b.value;
+    };
+    Later later;
+    EXPECT_EQ(callbacks.call([](Later& l) { return l.value; }, later), 7 + 8);
+    EXPECT_EQ(later.value, 8);
+    EXPECT_EQ(callbacks.two(later, Later{}), 15);
+}
+
 TEST(InplaceFunctionTest, EmptyByDefaultAndFromNull) {
     InplaceFunction<void()> a;
     EXPECT_FALSE(a);
