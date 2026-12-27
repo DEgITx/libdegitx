@@ -11,6 +11,9 @@
 // Unlike std::pmr::unsynchronized_pool_resource it has one block size, a reserve(), and the same
 // behaviour with every standard library.
 //
+// Large blocks whose size is a power of two all start at the same place of the cache and push each
+// other out of it. Ask for a cache line more: 16 KiB + 64 rather than 16 KiB.
+//
 // As a memory_resource it serves requests that fit a block and passes the others (a hash table's
 // bucket array beside its nodes) on to upstream. Blocks never move. Chunks go back to upstream only
 // when the pool is destroyed, together with the blocks nobody returned. In AddressSanitizer builds

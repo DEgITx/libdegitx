@@ -179,7 +179,8 @@ public:
     template <detail::StringViewLike Text>
         requires(!detail::kIsBasicString<Text>)
     BasicString& operator=(const Text& text) {
-        return assign(text);
+        assign(text);
+        return *this;
     }
 
     // An explicit copy, with this string's allocator or another one.
