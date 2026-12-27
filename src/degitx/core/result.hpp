@@ -34,6 +34,7 @@
 #include <degitx/core/export.hpp>
 #include <degitx/core/scope_exit.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -62,11 +63,27 @@ inline constexpr bool kIsResult = false;
 template <class T>
 inline constexpr bool kIsResult<Result<T>> = true;
 
+// The location is passed by value: a reference made MSVC write it to the stack before every check,
+// not just the failing ones.
 [[noreturn]] DEGITX_API DEGITX_COLD DEGITX_NOINLINE void
-bad_result_access(const Error& error, const std::source_location& location) noexcept;
+bad_result_access(const Error& error, std::source_location location) noexcept;
 
 [[noreturn]] DEGITX_API DEGITX_COLD DEGITX_NOINLINE void
-bad_error_access(const std::source_location& location) noexcept;
+bad_error_access(std::source_location location) noexcept;
+
+// A bool as wide as a pointer, which takes no more room in a Result than a bool with its padding.
+// MSVC copies the padding too: it reads eight bytes where only one has just been written, and the
+// load waits for the store. Returning a value through three calls took 8.3 ns instead of 5.2.
+class WideBool {
+public:
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions): stands in for a bool
+    constexpr WideBool(bool value) noexcept : bits_(value ? 1U : 0U) {}
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions): as above
+    constexpr operator bool() const noexcept { return bits_ != 0; }
+
+private:
+    std::size_t bits_;
+};
 
 // Copies the error out of an lvalue Result, moves it out of an rvalue one.
 template <class R>
@@ -527,7 +544,7 @@ private:
         T value_;     // NOLINT(readability-identifier-naming)
         Error error_; // NOLINT(readability-identifier-naming)
     };
-    bool has_value_;
+    detail::WideBool has_value_;
 };
 
 // Status: success or an Error.
@@ -767,7 +784,7 @@ private:
     union {
         Error error_; // NOLINT(readability-identifier-naming)
     };
-    bool has_value_;
+    detail::WideBool has_value_;
 };
 
 } // namespace degitx

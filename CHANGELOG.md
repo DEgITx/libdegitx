@@ -30,6 +30,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
   - Breaking: `errors.emplace_back(Errc::x, "text")` does not compile with MSVC, and neither does a
     local `const char[]` as a description. Migration: `push_back(Error{Errc::x, "text"})`, and
     `std::string_view{buffer}` for the array.
+- `core`: `Result` costs less under MSVC: `value()` no longer writes its source location to the stack
+  before the check, and copying a `Result` out of a call no longer waits for the flag to be stored.
 - `core`: `MpmcQueue` and `SpscQueue` take an allocator; `FixedBitSet<N>` (`fixed_bit_set.hpp`), the
   bit set with its size in the type.
 - `core`: `contains(text, needle)` (`strings.hpp`), `std::string_view::contains` for C++20.

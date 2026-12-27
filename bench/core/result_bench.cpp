@@ -2,6 +2,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include <cstdint>
 #include <string_view>
 
 namespace {
@@ -26,6 +27,27 @@ DEGITX_NOINLINE Result<int> middle(int v) {
 DEGITX_NOINLINE Result<int> top(int v) {
     DEGITX_TRY_ASSIGN(const int x, middle(v));
     return x - 3;
+}
+
+// Two fields written apart and copied together, tested and read by hand.
+struct Handle {
+    std::uint32_t index;
+    std::uint32_t generation;
+};
+
+DEGITX_NOINLINE Result<Handle> handle_leaf(int v) {
+    if (v < 0) [[unlikely]] {
+        return Errc::out_of_range;
+    }
+    return Handle{.index = static_cast<std::uint32_t>(v), .generation = 1};
+}
+
+DEGITX_NOINLINE Result<Handle> handle_middle(int v) {
+    const Result<Handle> handle = handle_leaf(v);
+    if (!handle) {
+        return handle.error();
+    }
+    return handle.value();
 }
 
 DEGITX_NOINLINE int plain_leaf(int v) {
@@ -69,6 +91,15 @@ void bm_result_chain_error(benchmark::State& state) {
     }
 }
 BENCHMARK(bm_result_chain_error);
+
+void bm_result_handle(benchmark::State& state) {
+    int v = 1;
+    for (auto _ : state) {
+        benchmark::DoNotOptimize(v);
+        benchmark::DoNotOptimize(handle_middle(v).value().index);
+    }
+}
+BENCHMARK(bm_result_handle);
 
 void bm_error_from_literal(benchmark::State& state) {
     for (auto _ : state) {
