@@ -98,6 +98,16 @@ Each of the two functions works out the new capacity for itself. Returning it fr
 handing it to the second is less work, but it costs the caller registers, also where the array hardly
 ever grows: the bencode decoder was 6 to 14% slower on ARM that way.
 
+**Forced inlining under MSVC.** The growth path is now code of the caller, and MSVC weighs it when it
+decides whether to inline `emplace_back`. In a loop with some work of its own (a tree walk whose
+callback pushes what it finds) it stopped doing so: the element went through memory into a call, 1 ns
+for each. `emplace_back` is therefore forced inline under MSVC, except with ASan (C4714 in
+coroutines). dx, 10 400 entities found in a tree: 170 to 162 µs, of which the walk itself is 160.
+Making the growth path smaller instead cost more elsewhere: filling an array that is a member of an
+object went from 0.40 to 0.58 ns per element, under MSVC when both paths ended in the same code, with
+GCC and Clang when the growth was a single function that gets `this`.
+Programs of dx are 2.5% larger than with its own array, whose growth was one call.
+
 On Windows the times per `uint64` above did not change. Two loops got slower there: 16 `int` with
 N = 16 with clang-cl, 5.1 to 6.4 ns (`std::vector` 164), and a refill with MSVC on an efficiency
 core, 0.30 to 0.37 ns per element (0.45).

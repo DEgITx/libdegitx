@@ -13,7 +13,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
     type may then be incomplete where the array is a member: `struct Node { Array<Node> children; };`.
   - An allocator parameter, and `PmrAllocator` for a `std::pmr::memory_resource` that moves
     with the container.
-  - `append`, `erase_unordered`, `clone`, `get_allocator`.
+  - `append`, `assign(span)`, `erase_unordered`, `clone`, `get_allocator`.
+  - An index out of range is reported with the index and the size.
   - Growing moves and destroys the elements in one pass, and `push_back` / `emplace_back` in a loop
     keep the array in registers.
   - Breaking: `json::Writer`, `json::Decoder` and `bencode::Writer` can be moved but not copied.

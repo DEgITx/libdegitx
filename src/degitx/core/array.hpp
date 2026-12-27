@@ -51,6 +51,16 @@
 
 namespace degitx {
 
+// MSVC counts the growth path of emplace_back() against the caller and stops inlining it into
+// larger loops: the element then goes through memory into a call, 1 ns for each. GCC and Clang do
+// inline it. Not with ASan, where MSVC cannot inline forced-inline functions into coroutines
+// (C4714).
+#if DEGITX_COMPILER_MSVC && !DEGITX_ASAN_ENABLED
+#define DEGITX_DETAIL_ARRAY_INLINE DEGITX_FORCEINLINE
+#else
+#define DEGITX_DETAIL_ARRAY_INLINE
+#endif
+
 // Over-aligned element types pad the object (MSVC C4324).
 DEGITX_DISABLE_PADDING_WARNING_BEGIN
 
@@ -222,14 +232,17 @@ public:
 
     void assign(std::initializer_list<T> values) { assign(values.begin(), values.end()); }
 
+    // `values` may be a part of this array: it then fits, and is copied towards the front.
+    void assign(std::span<const T> values) { assign(values.data(), values.data() + values.size()); }
+
     // --- Element access -------------------------------------------------------------------
 
     [[nodiscard]] T& operator[](size_type index) noexcept {
-        DEGITX_ASSERT(index < size_);
+        assert_index(index);
         return data_[index];
     }
     [[nodiscard]] const T& operator[](size_type index) const noexcept {
-        DEGITX_ASSERT(index < size_);
+        assert_index(index);
         return data_[index];
     }
     [[nodiscard]] T& front() noexcept { return (*this)[0]; }
@@ -311,7 +324,7 @@ public:
     }
 
     template <class... Args>
-    T& emplace_back(Args&&... args) {
+    DEGITX_DETAIL_ARRAY_INLINE T& emplace_back(Args&&... args) {
         if (size_ == capacity_) [[unlikely]] {
             // The new element is built here, not in a function that gets references to the
             // arguments: they would have to live in memory, and MSVC then reads data, size and
@@ -541,6 +554,13 @@ private:
     [[nodiscard]] T* inline_data() noexcept { return storage_.data(); }
     [[nodiscard]] const T* inline_data() const noexcept { return storage_.data(); }
 
+    // The copies in the message keep the address of the index and of size_ out of a call: MSVC
+    // would otherwise hold them in memory in every loop over the array.
+    void assert_index([[maybe_unused]] size_type index) const noexcept {
+        DEGITX_ASSERT_MSG(index < size_, "Array: index {} is out of range, the size is {}",
+                          size_type{index}, size_type{size_});
+    }
+
     [[nodiscard]] size_type index_of(const_iterator position) const noexcept {
         DEGITX_ASSERT(position >= cbegin() && position <= cend());
         return static_cast<size_type>(position - cbegin());
@@ -676,6 +696,8 @@ private:
 };
 
 DEGITX_DISABLE_PADDING_WARNING_END
+
+#undef DEGITX_DETAIL_ARRAY_INLINE
 
 // Removes every element equal to `value` / satisfying `predicate`, keeping the order; returns how
 // many were removed (std::erase / std::erase_if for Array).

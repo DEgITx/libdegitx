@@ -434,6 +434,30 @@ TEST_F(ArrayTest, AssignReusesElementsAndDestroysExtras) {
     EXPECT_EQ(Tracked::counters.destroyed - destroyed_before, 2);
 }
 
+TEST_F(ArrayTest, AssignSpan) {
+    const int values[] = {1, 2, 3, 4, 5, 6};
+    Array<int, 2> a{9};
+    a.assign(std::span<const int>(values)); // grows
+    EXPECT_EQ(a, (Array<int, 2>{1, 2, 3, 4, 5, 6}));
+    const int* const block = a.data();
+    a.assign(std::span<const int>(a).subspan(2, 3)); // a part of itself, in place
+    EXPECT_EQ(a, (Array<int, 2>{3, 4, 5}));
+    a.assign(std::span<const int>(a)); // all of itself
+    EXPECT_EQ(a, (Array<int, 2>{3, 4, 5}));
+    EXPECT_EQ(a.data(), block);
+    a.assign(std::span<const int>());
+    EXPECT_TRUE(a.empty());
+
+    Array<Tracked> tracked;
+    for (int i = 0; i < 5; ++i) {
+        tracked.emplace_back(i);
+    }
+    tracked.assign(std::span<const Tracked>(tracked).last(2));
+    ASSERT_EQ(tracked.size(), 2U);
+    EXPECT_EQ(tracked[0].value(), 3);
+    EXPECT_EQ(tracked[1].value(), 4);
+}
+
 TEST_F(ArrayTest, ReserveAndShrinkToFit) {
     Array<int, 4> v{1, 2};
     v.reserve(3);
@@ -760,6 +784,7 @@ TEST(ArrayDeathTest, SizeOverflowIsChecked) {
 TEST(ArrayDeathTest, AccessOutOfRangeIsAsserted) {
     Array<int, 2> v{1};
     EXPECT_DEATH_IF_SUPPORTED(static_cast<void>(v[1]), "index < size_");
+    EXPECT_DEATH_IF_SUPPORTED(static_cast<void>(v[7]), "index 7 is out of range, the size is");
     v.pop_back();
     EXPECT_DEATH_IF_SUPPORTED(v.pop_back(), "size_ > 0");
     EXPECT_DEATH_IF_SUPPORTED(static_cast<void>(v.back()), "size_ > 0");
