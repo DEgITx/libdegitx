@@ -259,6 +259,18 @@ TEST(StringTest, BuiltFromCharactersAndPieces) {
     }
 }
 
+TEST(StringTest, ModifiersReturnTheString) {
+    String text;
+    EXPECT_EQ(&text.append("a"), &text);
+    EXPECT_EQ(&text.append(std::string(40, 'b')), &text);
+    EXPECT_EQ(&text.append("c"), &text);
+    EXPECT_EQ(&text.assign("d"), &text);
+    EXPECT_EQ(&(text += "e"), &text);
+    EXPECT_EQ(&text.append_format("{}", 1), &text);
+    EXPECT_EQ(text, "de1");
+    EXPECT_EQ(String().append("mesh_").append_format("{}", 42).append("/lod"), "mesh_42/lod");
+}
+
 TEST(StringTest, GrowsGeometrically) {
     CountingResource resource;
     ArenaString text(&resource);

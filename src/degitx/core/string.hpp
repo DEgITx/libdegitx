@@ -6,6 +6,7 @@
 //     String name = "albedo";                        // no heap
 //     label.assign(text);                            // reuses the memory label already has
 //     label.append_format("{:.1f} ms", frame_time);  // formats straight into it
+//     path.append(root).append("/").append(name);    // like std::string, for chains
 //     HashMap<String, Texture> textures;             // textures.find("albedo") makes no String
 //
 //     BasicString<PmrAllocator<char>> path(&arena);   // from a memory resource
@@ -178,8 +179,7 @@ public:
     template <detail::StringViewLike Text>
         requires(!detail::kIsBasicString<Text>)
     BasicString& operator=(const Text& text) {
-        assign(text);
-        return *this;
+        return assign(text);
     }
 
     // An explicit copy, with this string's allocator or another one.
@@ -269,7 +269,7 @@ public:
     // Keeps the memory.
     void clear() noexcept { set_size(0); }
 
-    void assign(std::string_view text) {
+    BasicString& assign(std::string_view text) {
         const size_type count = text.size();
         if (is_inline() && count <= kInlineCapacity) {
             detail::copy_text(rep_.chars.data(), text.data(), text.size());
@@ -282,9 +282,10 @@ public:
             release_heap();
             init_heap(text.data(), text.size());
         }
+        return *this;
     }
 
-    void append(std::string_view text) {
+    BasicString& append(std::string_view text) {
         // The two cases apart, here and in push_back(): after the characters are written, the
         // compiler would have to read the tag again.
         if (is_inline()) {
@@ -292,7 +293,7 @@ public:
             if (text.size() <= kInlineCapacity - old_size) {
                 detail::copy_text(rep_.chars.data() + old_size, text.data(), text.size());
                 set_inline_size(old_size + text.size());
-                return;
+                return *this;
             }
         } else {
             const Heap heap = read_heap();
@@ -300,18 +301,20 @@ public:
                 detail::copy_text(heap.data + heap.size, text.data(), text.size());
                 heap.data[heap.size + text.size()] = '\0';
                 rep_.heap.size = heap.size + text.size();
-                return;
+                return *this;
             }
         }
         grow_and_append(text.data(), text.size());
+        return *this;
     }
 
     // Formats straight into this string (std::format syntax). An argument may view this string,
     // but not through its c_str(): the terminator is the first character to be overwritten.
     template <class... Args>
     // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward): make_format_args takes lvalues
-    void append_format(std::format_string<Args...> format, Args&&... args) {
+    BasicString& append_format(std::format_string<Args...> format, Args&&... args) {
         append_vformat(format.get(), std::make_format_args(args...));
+        return *this;
     }
 
     DEGITX_NOINLINE void append_vformat(std::string_view format, std::format_args args) {
@@ -364,10 +367,7 @@ public:
         set_size(size() - 1);
     }
 
-    BasicString& operator+=(std::string_view text) {
-        append(text);
-        return *this;
-    }
+    BasicString& operator+=(std::string_view text) { return append(text); }
     BasicString& operator+=(char c) {
         push_back(c);
         return *this;

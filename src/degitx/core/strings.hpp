@@ -2,6 +2,7 @@
 
 // Allocation-free string helpers over std::string_view.
 //
+//   contains(text, needle)          std::string_view::contains(), which C++20 does not have yet
 //   trim / trim_left / trim_right   strip ASCII whitespace (ascii_is_space)
 //   split(text, delimiter)          lazy forward range of the fields between delimiters
 //   split_once(text, delimiter)     the parts before and after the first delimiter
@@ -21,6 +22,14 @@
 #include <utility>
 
 namespace degitx {
+
+// Whether `needle` occurs in `text`. An empty one occurs in every text.
+[[nodiscard]] constexpr bool contains(std::string_view text, std::string_view needle) noexcept {
+    return text.find(needle) != std::string_view::npos;
+}
+[[nodiscard]] constexpr bool contains(std::string_view text, char needle) noexcept {
+    return text.find(needle) != std::string_view::npos;
+}
 
 [[nodiscard]] constexpr std::string_view trim_left(std::string_view text) noexcept {
     std::size_t begin = 0;

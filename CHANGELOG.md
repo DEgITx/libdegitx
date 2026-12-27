@@ -32,8 +32,10 @@ Versions are `0.x` until the API settles; consumers pin commits.
     `std::string_view{buffer}` for the array.
 - `core`: `MpmcQueue` and `SpscQueue` take an allocator; `FixedBitSet<N>` (`fixed_bit_set.hpp`), the
   bit set with its size in the type.
+- `core`: `contains(text, needle)` (`strings.hpp`), `std::string_view::contains` for C++20.
 - `core`: strings, arenas and pools for the engine dx (ADR 0028).
   - `String` / `BasicString<Alloc>` (`string.hpp`): 23 characters inside 24 bytes, an allocator.
+    `append`, `append_format` and `assign` return the string, for chains.
   - `VirtualArena` (`virtual_arena.hpp`): an arena over reserved address space.
   - `BlockPool` (`block_pool.hpp`): blocks of one size as a `std::pmr::memory_resource`.
   - `OffsetAllocator` (`offset_allocator.hpp`): ranges of something it never touches.

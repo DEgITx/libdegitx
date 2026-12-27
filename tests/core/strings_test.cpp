@@ -94,6 +94,17 @@ TEST(StringsTest, SplitComposesWithRangeAdaptors) {
     EXPECT_EQ(collect(non_empty), (Fields{"a", "b"}));
 }
 
+TEST(StringsTest, Contains) {
+    static_assert(contains("GET /weather", "/we") && !contains("GET /weather", "POST"));
+    static_assert(contains("a=b", '=') && !contains("a=b", ';'));
+    EXPECT_TRUE(contains("abc", "abc"));
+    EXPECT_FALSE(contains("abc", "abcd"));
+    EXPECT_TRUE(contains("abc", ""));
+    EXPECT_TRUE(contains("", ""));
+    EXPECT_FALSE(contains("", 'a'));
+    EXPECT_TRUE(contains("a\0b"sv, '\0'));
+}
+
 TEST(StringsTest, SplitOnce) {
     const auto pair = split_once("key=value=x", '=');
     ASSERT_TRUE(pair.has_value());

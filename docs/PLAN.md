@@ -598,7 +598,7 @@ Source: L = librats, ii, dx, "new" = written from scratch. Reference code is alw
 | `mpmc_queue.hpp`, `spsc_queue.hpp` | `MpmcQueue<T>` (Vyukov), `SpscQueue<T>` (cached indices) | dx, new |
 | `cpu_relax.hpp` | `cpu_relax()`, `kCacheLineSize`, `kDestructiveInterferenceSize` | ii |
 | `memory.hpp`, `arena.hpp` | `align_up`, `is_aligned`, `AlignedBuffer`, `MonotonicArena` (`std::pmr::memory_resource`, markers, ASan poisoning), `ArenaScope` | ii, dx |
-| `ascii.hpp`, `strings.hpp` | `ascii_is_*`, `ascii_to_lower/upper`, `ascii_lower/upper(_in_place)`, `iequals`, `istarts_with`, `iends_with`, `AsciiCaseInsensitiveHash/Equal`; `trim*`, `split` (lazy `SplitView`), `split_once` | new |
+| `ascii.hpp`, `strings.hpp` | `ascii_is_*`, `ascii_to_lower/upper`, `ascii_lower/upper(_in_place)`, `iequals`, `istarts_with`, `iends_with`, `AsciiCaseInsensitiveHash/Equal`; `contains`, `trim*`, `split` (lazy `SplitView`), `split_once` | new |
 | `utf8.hpp` | `utf8_is_valid`, `utf8_valid_prefix`, `utf8_decode`, `utf8_encode`, `utf8_append`, `utf8_sanitize`, `utf8_append_sanitized`, `utf8_truncate`, `Utf8Validator` (stage 7a) | new |
 | `utf16.hpp` | `utf8_to_utf16`, `utf16_to_utf8` (strict), `utf16_to_utf8_lossy` | ii (strict) |
 | `parse.hpp` | `parse_int<T>`, `parse_double` (strict grammar; `strtod_l` "C" fallback on libc++) | ii |
