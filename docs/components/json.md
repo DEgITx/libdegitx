@@ -213,7 +213,9 @@ Compared with nlohmann/json's `NLOHMANN_DEFINE_TYPE_*`:
   - invalid UTF-8 becomes U+FFFD per maximal subpart (`validate_utf8`, on by default);
   - `escape_unicode` writes pure ASCII, using surrogate pairs above U+FFFF;
   - doubles are written shortest round-trip via `std::to_chars`, with `.0` added to integral
-    values so they read back as doubles;
+    values so they read back as doubles. A `float` gets the shortest text of a float (`0.1`, not
+    `0.10000000149011612`); one of the 2^32 of them needs the digits of a double, because readers
+    round twice (every float was tried);
   - NaN and ±∞ are written as `null`, as `JSON.stringify` does.
 - Pretty output (`indent > 0`) matches `JSON.stringify(v, null, indent)`.
 - Writing into a generic sink (a socket buffer) arrives with the async streams.

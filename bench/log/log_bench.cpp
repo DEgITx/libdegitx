@@ -77,6 +77,17 @@ void BM_log_sync_line_sink(benchmark::State& state) {
 }
 BENCHMARK(BM_log_sync_line_sink);
 
+// A message of `size` characters, longer than a slot of the asynchronous queue holds.
+void BM_log_sync_long(benchmark::State& state) {
+    use_sink(std::make_shared<NullSink>());
+    const std::string text(static_cast<std::size_t>(state.range(0)), 'x');
+    for (auto _ : state) {
+        DEGITX_LOG_INFO(kBench, "{}", text);
+    }
+    clear_sinks();
+}
+BENCHMARK(BM_log_sync_long)->Arg(300)->Arg(900)->Arg(5000);
+
 // Asynchronous delivery around the multi-threaded run (Setup/Teardown run once, outside it).
 std::optional<AsyncLogging> g_async;
 std::uint64_t g_dropped_at_start = 0;
@@ -106,6 +117,20 @@ void BM_log_async(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_log_async)->Setup(start_async)->Teardown(stop_async)->ThreadRange(1, 8)->UseRealTime();
+
+// Long messages take a block of the queue's, or the heap when the worker holds all of them.
+void BM_log_async_long(benchmark::State& state) {
+    const std::string text(static_cast<std::size_t>(state.range(0)), 'x');
+    for (auto _ : state) {
+        DEGITX_LOG_INFO(kBench, "{}", text);
+    }
+}
+BENCHMARK(BM_log_async_long)
+    ->Setup(start_async)
+    ->Teardown(stop_async)
+    ->Arg(300)
+    ->Arg(900)
+    ->UseRealTime();
 
 // The std::format part of an enabled statement, for comparison.
 void BM_std_format_baseline(benchmark::State& state) {

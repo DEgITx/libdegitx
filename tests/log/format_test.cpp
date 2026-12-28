@@ -256,6 +256,26 @@ TEST(LogFormatTest, SelectedFields) {
               "\x1b[2m2026-12-13T10:15:30.123Z\x1b[0m net: m\n");
 }
 
+TEST(LogFormatTest, MultilineMessages) {
+    const LineFormat format{
+        .time = TimeFormat::none, .level = false, .thread = false, .multiline = true};
+    const auto text = [&](std::string_view message) {
+        return line(sample(Level::error, message), format);
+    };
+    EXPECT_EQ(text("one"), "net: one\n");
+    EXPECT_EQ(text(""), "net: \n");
+    EXPECT_EQ(text("failed:\na.slang(3): error\r\nb.slang(7): note"),
+              "net: failed:\n    a.slang(3): error\n    b.slang(7): note\n");
+    EXPECT_EQ(text("one\r\n\n"), "net: one\n"); // compilers end their output with a break
+    EXPECT_EQ(text("\n\n"), "net: \n");
+    EXPECT_EQ(text("a\n\nb"), "net: a\n    \n    b\n");
+    // Everything else is escaped as before, and no line can pass for a record.
+    EXPECT_EQ(text("a\rb\x1b[31m\nnet: forged"), "net: a\\rb\\x1b[31m\n    net: forged\n");
+    LineFormat with_source = format;
+    with_source.source = true;
+    EXPECT_EQ(line(sample(Level::error, "a\nb\n"), with_source), "net: a\n    b (socket.cpp:42)\n");
+}
+
 // The escape sequence before the name of `category`, checked to be the only thing around it.
 std::string color_of(const Category& category) {
     Record record = sample(Level::info, "m");

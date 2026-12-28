@@ -54,6 +54,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     DEGITX_CHECK(!line.empty() && line.back() == '\n');
     DEGITX_CHECK(line.find('\n') == line.size() - 1);
 
+    // With line breaks: every line after the first is indented, and the rest is escaped as above.
+    std::string lines;
+    append_line(lines, record, {.time = TimeFormat::none, .multiline = true});
+    DEGITX_CHECK(degitx::utf8_is_valid(lines));
+    DEGITX_CHECK(!lines.empty() && lines.back() == '\n');
+    lines.pop_back();
+    for (std::size_t at = lines.find('\n'); at != std::string::npos; at = lines.find('\n', at)) {
+        DEGITX_CHECK(std::string_view(lines).substr(at + 1).starts_with("    "));
+        lines.erase(at, 1);
+    }
+    DEGITX_CHECK(!has_controls(lines));
+
     std::string escaped;
     append_escaped(escaped, input);
     DEGITX_CHECK(degitx::utf8_is_valid(escaped));

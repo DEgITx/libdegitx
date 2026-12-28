@@ -53,7 +53,11 @@ The reference implementations fail in known ways (PLAN appendix A):
      logging threads.
 4. **Asynchronous delivery is a scoped object** (`AsyncLogging`), not a toggle:
    - **queue:** a bounded Vyukov MPMC queue with 256-byte slots, inline messages up to 192
-     bytes, longer ones allocated;
+     bytes, longer ones in blocks of 1 KiB allocated with the queue, or on the heap when none is
+     free (changed 2026-12-28; they were always allocated, which a game cannot do in a frame).
+     Free blocks are a stack with a change count, not a second `MpmcQueue`: that queue reports
+     itself full while another thread is in the middle of taking an element, and the block that
+     could not be given back would be lost;
    - **worker:** one thread that spins briefly after a batch (spin-then-sleep, as in
      §6.5's ThreadPool), then sleeps on an atomic wait (a wake-up epoch) and is woken only
      when it announced its sleep. It reads the epoch *before* announcing the sleep, so a
@@ -71,11 +75,12 @@ The reference implementations fail in known ways (PLAN appendix A):
 5. **The disabled path and formatting stay out of templates.** The macro checks the
    compile-time limit (in the macro, so it may differ per translation unit without ODR
    issues) and the category level, then calls one non-template function with
-   `std::format_args`. Formatting goes to a stack `SmallVector<char, 512>`; there is no
+   `std::format_args`. Formatting goes to a 1 KiB stack buffer; there is no
    thread-local buffer, whose destruction would break logging from thread-exit destructors.
 6. **Escaping is the layout's job.** `append_line` escapes control characters and invalid
    UTF-8, so every record is one line in every sink. This defends against log injection from
-   untrusted text.
+   untrusted text. `LineFormat::multiline` (2026-12-28) keeps line breaks and indents the lines
+   after them, which defends as well.
 7. **Platform sinks exist everywhere** and return `Errc::unsupported` off their platform, so
    consumer code needs no `#if`.
 

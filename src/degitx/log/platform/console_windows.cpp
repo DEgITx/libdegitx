@@ -1,11 +1,11 @@
-#include <degitx/core/utf16.hpp>
+#include <degitx/core/utf8.hpp>
 #include <degitx/log/platform/console_platform.hpp>
 
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
-#include <string>
 
 namespace degitx::log::detail {
 
@@ -46,24 +46,33 @@ void write_console(const ConsoleTarget& target, std::string_view text) noexcept 
         }
         return;
     }
-    // A console shows UTF-8 bytes correctly only under code page 65001; UTF-16 always works.
-    const Result<std::u16string> wide = utf8_to_utf16(text);
-    if (!wide) {
-        return;
-    }
-    std::u16string_view rest = *wide;
-    while (!rest.empty()) {
-        // Bounded chunks (old consoles reject huge writes), never splitting a surrogate pair.
-        std::size_t count = std::min<std::size_t>(rest.size(), 16384);
-        if (count < rest.size() && rest[count - 1] >= 0xD800 && rest[count - 1] <= 0xDBFF) {
-            --count;
+    // A console shows UTF-8 bytes correctly only under code page 65001; UTF-16 always works. Piece
+    // by piece through the stack: writing a line to the console allocates nothing.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): used as far as it is written
+    std::array<wchar_t, 2048> wide;
+    while (!text.empty()) {
+        std::size_t count = 0;
+        while (!text.empty() && count + 2 <= wide.size()) { // a pair is never split
+            const Utf8Decoded decoded = utf8_decode(text);
+            const char32_t code_point = decoded.valid ? decoded.code_point : kReplacementCharacter;
+            if (code_point < 0x10000) {
+                wide[count++] = static_cast<wchar_t>(code_point);
+            } else {
+                wide[count++] = static_cast<wchar_t>(0xD800 + ((code_point - 0x10000) >> 10U));
+                wide[count++] = static_cast<wchar_t>(0xDC00 + ((code_point - 0x10000) & 0x3FFU));
+            }
+            text.remove_prefix(decoded.size);
         }
-        DWORD written = 0;
-        if (WriteConsoleW(handle, rest.data(), static_cast<DWORD>(count), &written, nullptr) == 0 ||
-            written == 0) {
-            return;
+        const wchar_t* rest = wide.data();
+        while (count != 0) {
+            DWORD written = 0;
+            if (WriteConsoleW(handle, rest, static_cast<DWORD>(count), &written, nullptr) == 0 ||
+                written == 0) {
+                return;
+            }
+            rest += written;
+            count -= written;
         }
-        rest.remove_prefix(written);
     }
 }
 

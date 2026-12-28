@@ -15,8 +15,9 @@
 // Output is always valid JSON:
 //   - strings are escaped ('"', '\\', control characters); with validate_utf8 (default) invalid
 //     UTF-8 is replaced by U+FFFD per maximal subpart, so output stays valid UTF-8;
-//   - doubles use the shortest representation that reads back to the same value, with ".0"
-//     added to integral values so they read back as doubles; NaN and infinities, which JSON
+//   - floating-point numbers use the shortest representation that reads back to the same value
+//     of their type (0.1F is 0.1, not 0.10000000149011612), with ".0" added to integral values
+//     so they read back as doubles; NaN and infinities, which JSON
 //     cannot represent, are written as null (as JavaScript's JSON.stringify does);
 //   - pretty output (indent > 0) puts each member and element on its own line, like
 //     JSON.stringify(value, null, indent); empty containers stay "{}" / "[]".
@@ -75,7 +76,11 @@ public:
     }
     template <std::floating_point F>
     void value(F number) {
-        write_double(static_cast<double>(number));
+        if constexpr (std::same_as<F, float>) {
+            write_float(number);
+        } else {
+            write_double(static_cast<double>(number));
+        }
     }
     DEGITX_API void value(std::string_view text);
     void value(const char* text) { value(std::string_view(text)); }
@@ -101,6 +106,7 @@ private:
     DEGITX_API void newline_and_indent();
     DEGITX_API void write_int64(std::int64_t number);
     DEGITX_API void write_uint64(std::uint64_t number);
+    DEGITX_API void write_float(float number);
     DEGITX_API void write_double(double number);
 
     std::string* out_;

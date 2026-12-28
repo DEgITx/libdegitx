@@ -14,8 +14,8 @@
 //   }   // ~AsyncLogging delivers what is queued and stops the worker
 //
 // A statement checks its category's level (one atomic load); only when enabled are its
-// arguments evaluated and the message formatted, once, with std::format (into a 512-byte stack
-// buffer: no allocation unless the message is longer). The record then goes to the sinks:
+// arguments evaluated and the message formatted with std::format, into a 1 KiB stack buffer: no
+// allocation unless the message is longer. The record then goes to the sinks:
 //  - synchronously by default: the logging thread calls the sinks before the statement returns;
 //  - asynchronously while an AsyncLogging object lives: the record is copied into a bounded
 //    lock-free queue and a worker thread delivers it, in batches. A full queue drops the record
@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <format>
 #include <memory>
+#include <memory_resource>
 #include <string_view>
 
 namespace degitx::log {
@@ -71,10 +72,15 @@ DEGITX_API bool flush(std::chrono::milliseconds timeout);
 [[nodiscard]] DEGITX_API std::uint64_t dropped_records() noexcept;
 
 struct AsyncOptions {
-    // Queue slots, rounded up to a power of two. A slot is 256 bytes (messages up to 200 bytes
-    // are stored inline, longer ones allocate), so the default takes 2 MiB while logging runs
-    // asynchronously.
+    // Queue slots, rounded up to a power of two. A slot takes 264 bytes and holds a message of up
+    // to 192, so the default is 2 MiB while logging runs asynchronously.
     std::size_t queue_capacity = 8192;
+    // Blocks of 1 KiB for the longer messages that are queued at one time. A message that finds
+    // none free, or is longer than a block, is allocated: with enough blocks, statements of up to
+    // 1 KiB never allocate. 0 allocates every message over 192 bytes.
+    std::size_t long_messages = 256;
+    // Where the slots and the blocks come from; null is new and delete. Must outlive the delivery.
+    std::pmr::memory_resource* memory = nullptr;
 };
 
 // Asynchronous delivery for its lifetime: starting creates the queue and the worker thread
@@ -84,7 +90,7 @@ struct AsyncOptions {
 class AsyncLogging {
 public:
     // Errc::invalid_state if asynchronous delivery is already running; Errc::invalid_argument for
-    // a zero capacity; Errc::resource_exhausted if the thread cannot be started.
+    // sizes out of range; Errc::resource_exhausted if the thread cannot be started.
     [[nodiscard]] DEGITX_API static Result<AsyncLogging> start(const AsyncOptions& options = {});
 
     AsyncLogging() noexcept = default; // not running; for later assignment

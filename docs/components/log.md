@@ -61,11 +61,12 @@ int main(int argc, char** argv) {
 
 ## Records and formatting
 
-- A statement's arguments are formatted once, with `std::format`.
+- A statement's arguments are formatted with `std::format`, once for all sinks.
   - The format string is checked at compile time.
   - One non-template function formats every statement (`vwrite`), so each call site adds only
     a few instructions.
-  - The message is built in a 512-byte stack buffer; longer messages grow on the heap.
+  - The message is built in a 1 KiB stack buffer; a longer one is formatted a second time, on the
+    heap.
   - Nothing is allocated per statement in the steady state, and nothing is thread-local, so
     logging works in thread-exit destructors.
   - A runtime format error (a negative dynamic width) logs `<format error: ...> <format>`
@@ -96,9 +97,13 @@ int main(int argc, char** argv) {
   - C1 controls become `\u{NN}`;
   - invalid UTF-8 becomes U+FFFD (maximal subparts).
 
-  So a record is always exactly one line of valid UTF-8: a message cannot forge records, drive
-  a terminal or break a log parser. Backslashes are not escaped, so escapes are readable rather
-  than reversible.
+  So by default a record is always exactly one line of valid UTF-8: a message cannot forge
+  records, drive a terminal or break a log parser. Backslashes are not escaped, so escapes are
+  readable rather than reversible.
+- `LineFormat::multiline` keeps the line breaks of a message (`\n`, `\r\n`): the output of a compiler
+  is unreadable without them. Lines after the first are indented by four spaces, so none of them
+  can pass for a record; breaks at the end are left out, and everything else is escaped as above.
+  The journal gets one line a record anyway.
 
 ## Sinks and delivery
 
@@ -116,6 +121,11 @@ int main(int argc, char** argv) {
 - **Asynchronous mode** lasts while an `AsyncLogging` object lives:
   - `AsyncLogging::start({.queue_capacity})` creates a bounded lock-free queue
     (`MpmcQueue`, 256-byte slots, messages up to 192 bytes inline) and the thread `degitx-log`.
+  - **Longer messages** up to 1 KiB go to one of `long_messages` blocks (256 by default) allocated
+    with the queue. The free ones are a lock-free stack. With none free, or for a longer message,
+    the text is allocated. So a program that must not touch the heap, such as a game in a frame,
+    may log messages of any usual length. 192 bytes are only about 96 Cyrillic letters.
+  - `memory` is the `std::pmr::memory_resource` of the queue and the blocks.
   - A statement then costs formatting plus one enqueue.
   - A full queue **drops** the record and counts it. A slow disk must not stall a network
     thread. The worker reports `N log records dropped` as a warning in `degitx.log` once it
@@ -138,7 +148,9 @@ int main(int argc, char** argv) {
     continuous logging from other threads.
   - A full queue is retried whenever the worker frees room.
   - `flush(timeout)` gives up at the deadline: a stuck sink or a dead worker must not hang a
-    crash handler. Called from a sink it returns `false` at once.
+    crash handler. Called from a sink it returns `false` at once. For the sinks it tries the lock
+    every millisecond: a `std::timed_mutex` would cost every synchronous statement about 30 ns with
+    MSVC.
 - **`assert_handler`** (for `set_assert_handler`):
   - logs the failure as an error in `degitx.assert` and flushes, for at most one second;
   - writes the standard stderr report too, if there are no sinks or the flush did not
@@ -160,7 +172,7 @@ int main(int argc, char** argv) {
 **`console_sink`:**
 - Colors are on terminals only (`ColorMode::automatic`), unless `NO_COLOR` is set.
 - On Windows it writes UTF-16 with `WriteConsoleW`, so text shows regardless of the console
-  code page, and enables VT processing for colors. Redirected output gets UTF-8 bytes.
+  code page, and enables VT processing for colors. The text is converted through a stack buffer. Redirected output gets UTF-8 bytes.
 - Under systemd it detects the journal (`JOURNAL_STREAM` matching the descriptor) and writes
   `<N>` priority prefixes without time, thread or colors, which the journal adds itself.
 
@@ -193,7 +205,7 @@ everywhere.
     several threads, years no zone covers.
   - Arguments of disabled statements are not evaluated; compile-time removal
     (`min_level_test.cpp`).
-  - Record fields, runtime format errors, long messages.
+  - Record fields, runtime format errors, long messages; line breaks kept or escaped.
   - Sink add/remove (including during concurrent logging), recursion from a sink (drop and
     report), per-thread order with concurrent producers.
   - Asynchronous mode:
@@ -208,7 +220,8 @@ everywhere.
       batch. This is the regression test for a lost wake-up found while benchmarking: a
       producer could consume the sleep flag of a newer sleep with an epoch increment the worker
       had already read, leaving it asleep for good;
-    - long multi-byte messages through the queue.
+    - long multi-byte messages through the queue; messages at the limits of a slot and of a block
+      with enough blocks, too few and none; threads that share four blocks.
   - Assertion handler with and without sinks.
   - File sink: buffering, appending across reopen, rotation by size with history,
     truncation, long lines, rotate-on-open, open errors, end-to-end through the asynchronous
@@ -216,7 +229,8 @@ everywhere.
   - Console and platform sinks (a real logcat on the Android device, `OutputDebugStringW` on
     Windows).
 - **Fuzz target `log`:**
-  - every input gives one valid UTF-8 line without control characters;
+  - every input gives one valid UTF-8 line without control characters, or indented lines with
+    `multiline`;
   - escaping is the identity exactly on clean text;
   - a rejected level specification changes nothing.
 - **Benchmarks:** `bench/log/log_bench.cpp` (numbers in the change description).

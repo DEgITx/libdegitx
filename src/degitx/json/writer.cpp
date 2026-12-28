@@ -89,6 +89,25 @@ void append_code_point_escaped(std::string& out, char32_t code_point) {
     append_u_escape(out, 0xDC00 + (value & 0x3FFU));
 }
 
+// The shortest text that reads back as `number`.
+template <class F>
+void append_floating(std::string& out, F number) {
+    if (!std::isfinite(number)) {
+        out.append("null");
+        return;
+    }
+    std::array<char, 32> buffer{};
+    const std::to_chars_result result =
+        std::to_chars(buffer.data(), buffer.data() + buffer.size(), number);
+    DEGITX_ASSERT(result.ec == std::errc{});
+    const std::string_view text(buffer.data(),
+                                static_cast<std::size_t>(result.ptr - buffer.data()));
+    out.append(text);
+    if (text.find_first_of(".e") == std::string_view::npos) {
+        out.append(".0"); // keep it a double when read back
+    }
+}
+
 } // namespace
 
 void append_string(std::string& out, std::string_view text, const WriteOptions& options) {
@@ -275,22 +294,22 @@ void Writer::write_uint64(std::uint64_t number) {
     out_->append(first, static_cast<std::size_t>(end - first));
 }
 
+void Writer::write_float(float number) {
+    // Readers convert the text to a double and that to a float. Rounding twice gives the same float
+    // for the shortest text of every float but this one (all of them were tried): 7.038531e-26 is
+    // the double halfway to the next float. The digits of the double have no such problem.
+    constexpr float kRoundsTwice = 0x1.5C87FAp-84F;
+    before_value();
+    if (std::abs(number) == kRoundsTwice) {
+        append_floating(*out_, static_cast<double>(number));
+    } else {
+        append_floating(*out_, number);
+    }
+}
+
 void Writer::write_double(double number) {
     before_value();
-    if (!std::isfinite(number)) {
-        out_->append("null");
-        return;
-    }
-    std::array<char, 32> buffer{};
-    const std::to_chars_result result =
-        std::to_chars(buffer.data(), buffer.data() + buffer.size(), number);
-    DEGITX_ASSERT(result.ec == std::errc{});
-    const std::string_view text(buffer.data(),
-                                static_cast<std::size_t>(result.ptr - buffer.data()));
-    out_->append(text);
-    if (text.find_first_of(".e") == std::string_view::npos) {
-        out_->append(".0"); // keep it a double when read back
-    }
+    append_floating(*out_, number);
 }
 
 void Writer::value(const Value& node) {

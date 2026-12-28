@@ -10,8 +10,9 @@
 //
 // Messages are untrusted text (they often quote network input), so the layout escapes them:
 // control characters become "\n", "\r", "\t"-style or "\xNN" escapes, C1 controls "\u{NN}", and
-// invalid UTF-8 becomes U+FFFD. A record therefore always takes exactly one line, and a message
-// cannot forge other records or send escape sequences to a terminal.
+// invalid UTF-8 becomes U+FFFD. A record therefore takes exactly one line (or, with
+// LineFormat::multiline, lines that are recognizably its own), and a message cannot forge other
+// records or send escape sequences to a terminal.
 
 #include <degitx/core/export.hpp>
 #include <degitx/core/time.hpp>
@@ -77,9 +78,13 @@ struct LineFormat {
     bool source = false;        // " (file.cpp:42)" after the message (file name only)
     bool color = false;         // ANSI colors: the level, the category, a dimmed time
     bool category_color = true; // with `color`: each category in a color of its own
+    // Line breaks in the message start a new line, indented by four spaces, instead of "\n": for a
+    // person who reads the output of a compiler. A file that programs read wants one line a record.
+    bool multiline = false;
 };
 
 // Appends one record as a line: [time] [level] [thread] category: message [source] "\n".
+// Line breaks at the end of the message are left out if the format is multiline.
 DEGITX_API void append_line(std::string& out, const Record& record, const LineFormat& format = {});
 
 // Appends `message` escaped as described at the top of this file (no newline).

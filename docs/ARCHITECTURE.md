@@ -506,9 +506,9 @@ and `ws::connect` (ws / wss URLs through `http::Client`) open connections.
 - One process-wide logger (ADR 0004). Sinks are shared with it, added/removed safely while
   logging, and called one at a time (no locking inside sinks; records logged from a sink are
   dropped and counted). Formatting happens once per record; the layout escapes control
-  characters and invalid UTF-8, so a record is always one line. Async delivery (bounded queue,
-  worker thread, drop counter, flush with timeout) lives while an `AsyncLogging` object does —
-  no start/stop races, per-thread order kept across mode changes.
+  characters and invalid UTF-8, so a record is one line (or indented ones on request). Async
+  delivery (bounded queue, worker thread, drop counter, flush with timeout) lives while an
+  `AsyncLogging` object does — no start/stop races, per-thread order kept across mode changes.
 - Platform sinks: console with colors, rotating file, Android logcat, Apple `os_log`,
   Windows `OutputDebugString`, systemd journal via stderr. Details: `docs/components/log.md`.
 - Metrics (ADR 0005): lock-free counters (`uint64`), gauges (`double`) and fixed-bucket

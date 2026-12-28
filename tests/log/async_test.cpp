@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <source_location>
 #include <string>
@@ -17,6 +18,7 @@
 
 #include "log/capture_sink.hpp"
 #include "log/sequence.hpp"
+#include "support/counting_resource.hpp"
 
 namespace degitx::log {
 namespace {
@@ -67,6 +69,8 @@ TEST_F(AsyncTest, StartIsExclusiveAndValidated) {
 
     EXPECT_EQ(AsyncLogging::start({.queue_capacity = 0}).error(), Errc::invalid_argument);
     EXPECT_EQ(AsyncLogging::start({.queue_capacity = std::size_t{1} << 30}).error(),
+              Errc::invalid_argument);
+    EXPECT_EQ(AsyncLogging::start({.long_messages = std::size_t{1} << 30}).error(),
               Errc::invalid_argument);
 }
 
@@ -151,6 +155,24 @@ TEST_F(AsyncTest, FlushWaitsForDelivery) {
     EXPECT_TRUE(flush(std::chrono::seconds(5)));
 }
 
+// Records logged after the call are not waited for: under constant logging a flush still ends.
+TEST_F(AsyncTest, FlushEndsUnderConstantLogging) {
+    const AsyncLogging async = start(256);
+    std::atomic<bool> stop{false};
+    std::thread producer([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            DEGITX_LOG_INFO(kAsyncTest, "again");
+        }
+    });
+    int complete = 0;
+    for (int i = 0; i < 20; ++i) {
+        complete += flush(std::chrono::seconds(10)) ? 1 : 0;
+    }
+    stop = true;
+    producer.join();
+    EXPECT_EQ(complete, 20);
+}
+
 TEST_F(AsyncTest, StopDeliversEverythingQueued) {
     AsyncLogging async = start(1024);
     sink().block();
@@ -205,6 +227,89 @@ TEST_F(AsyncTest, LongMessagesSurviveTheQueue) {
     EXPECT_EQ(sink().messages(), (std::vector<std::string>{cyrillic, exact, ""}));
 }
 
+// Messages at the limits of a slot and of a block, with enough blocks, too few and none: where the
+// text is kept must not show.
+TEST_F(AsyncTest, LongMessagesWithAnyNumberOfBlocks) {
+    std::vector<std::string> expected;
+    for (int round = 0; round < 40; ++round) {
+        for (const std::size_t size : {1U, 191U, 192U, 193U, 1023U, 1024U, 1025U, 5000U}) {
+            expected.push_back(std::format("{}|", round) + std::string(size, 'x') + "|");
+        }
+    }
+    for (const std::size_t blocks : {0U, 1U, 3U, 1000U}) {
+        clear_sinks();
+        const auto capture = std::make_shared<test::CaptureSink>();
+        add_sink(capture);
+        capture->block(); // the queue holds everything at once
+        const Result<AsyncLogging> async = AsyncLogging::start({.long_messages = blocks});
+        ASSERT_TRUE(async) << async.error().message();
+        for (const std::string& message : expected) {
+            DEGITX_LOG_INFO(kAsyncTest, "{}", message);
+        }
+        capture->release();
+        flush();
+        EXPECT_EQ(capture->messages(), expected) << blocks << " blocks";
+    }
+}
+
+// Producers and the worker take and give back the same few blocks: a block handed to two messages
+// at once would mix their texts.
+TEST_F(AsyncTest, BlocksAreNeverShared) {
+    struct Checking final : Sink {
+        std::uint64_t mixed = 0;
+        std::uint64_t count = 0;
+        void write(const Record& record) noexcept override {
+            if (record.category != &kAsyncTest) {
+                return; // a drop report
+            }
+            ++count;
+            const char first = record.message.front();
+            mixed += record.message.find_first_not_of(first) == std::string_view::npos ? 0U : 1U;
+        }
+    };
+    const auto checking = std::make_shared<Checking>();
+    clear_sinks();
+    add_sink(checking);
+    constexpr int kThreads = 4;
+    constexpr int kRecords = 20000;
+    const std::uint64_t dropped = dropped_records();
+    AsyncLogging async = AsyncLogging::start({.queue_capacity = 256, .long_messages = 4}).value();
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([t] {
+            const std::string text(static_cast<std::size_t>(200 + (t * 270)),
+                                   static_cast<char>('a' + t));
+            for (int i = 0; i < kRecords; ++i) {
+                DEGITX_LOG_INFO(kAsyncTest, "{}", text);
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    async.stop();
+    EXPECT_EQ(checking->mixed, 0U);
+    EXPECT_EQ(checking->count + (dropped_records() - dropped), std::uint64_t{kThreads} * kRecords);
+}
+
+TEST_F(AsyncTest, BuffersComeFromTheMemoryResource) {
+    test::CountingResource memory;
+    {
+        const AsyncLogging async =
+            AsyncLogging::start({.queue_capacity = 64, .long_messages = 16, .memory = &memory})
+                .value();
+        const int allocations = memory.allocations;
+        EXPECT_GE(memory.bytes, (64 * 256) + (16 * 1024));
+        for (int i = 0; i < 100; ++i) {
+            DEGITX_LOG_INFO(kAsyncTest, "{}", std::string(500, 'x'));
+            flush();
+        }
+        EXPECT_EQ(memory.allocations, allocations); // once, at the start
+    }
+    EXPECT_EQ(memory.bytes, 0);
+    EXPECT_EQ(sink().size(), 100U);
+}
+
 TEST_F(AsyncTest, AssertHandlerFlushesTheQueue) {
     AsyncLogging async = start();
     const AssertFailure failure{
@@ -244,7 +349,9 @@ TEST_F(AsyncTest, WorkerKeepsWakingUnderFastProducers) {
     constexpr int kRecords = 20000;
     const std::uint64_t dropped = dropped_records();
     detail::set_worker_spin_rounds(0); // sleep after every batch: the race window stays open
-    const ScopeExit restore_spin{[] { detail::set_worker_spin_rounds(256); }};
+    const ScopeExit restore_spin{[] {
+        detail::set_worker_spin_rounds(256);
+    }};
     AsyncLogging async = start(1024);
     std::vector<std::thread> threads;
     for (int t = 0; t < kThreads; ++t) {

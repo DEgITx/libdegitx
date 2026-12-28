@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -132,6 +133,34 @@ TEST(JsonWriterTest, Numbers) {
         const Value back = parsed(write(Value(d)));
         EXPECT_EQ(back.kind(), Kind::float64);
         EXPECT_EQ(back.as_double(), d);
+    }
+}
+
+TEST(JsonWriterTest, Floats) {
+    const auto text = [](float number) {
+        std::string out;
+        Writer(out).value(number);
+        return out;
+    };
+    EXPECT_EQ(text(0.1F), "0.1"); // the double nearest to it is 0.10000000149011612
+    EXPECT_EQ(text(16.7F), "16.7");
+    EXPECT_EQ(text(1.0F), "1.0");
+    EXPECT_EQ(text(-0.0F), "-0.0");
+    EXPECT_EQ(text(std::numeric_limits<float>::infinity()), "null");
+    // Read back through a double, as every reader does. 0x15ae43fd is the only float whose
+    // shortest text does not survive that; the test takes it, its neighbours and a sweep.
+    const auto survives = [&](std::uint32_t bits) {
+        const auto number = std::bit_cast<float>(bits);
+        const Value back = parsed(text(number));
+        EXPECT_EQ(std::bit_cast<std::uint32_t>(static_cast<float>(back.as_double())), bits)
+            << text(number);
+    };
+    for (const std::uint32_t bits : {0x15AE43FCU, 0x15AE43FDU, 0x15AE43FEU, 0x95AE43FDU, 1U,
+                                     0x007FFFFFU, 0x00800000U, 0x7F7FFFFFU}) {
+        survives(bits);
+    }
+    for (std::uint32_t bits = 0; bits < 0x7F800000U; bits += 99'991) {
+        survives(bits);
     }
 }
 

@@ -115,6 +115,26 @@ constexpr std::string_view kReset = "\x1b[0m";
     return slash == std::string_view::npos ? path : path.substr(slash + 1);
 }
 
+// Every line of the message on a line of its own. Those after the first are indented, so that none
+// of them can pass for a record.
+void append_lines(std::string& out, std::string_view message) {
+    const std::size_t last = message.find_last_not_of("\r\n");
+    message = message.substr(0, last == std::string_view::npos ? 0 : last + 1);
+    while (true) {
+        const std::size_t end = message.find('\n');
+        std::string_view line = message.substr(0, end);
+        if (end != std::string_view::npos && line.ends_with('\r')) {
+            line.remove_suffix(1);
+        }
+        append_escaped(out, line);
+        if (end == std::string_view::npos) {
+            return;
+        }
+        out += "\n    ";
+        message.remove_prefix(end + 1);
+    }
+}
+
 } // namespace
 
 std::string_view level_label(Level level) noexcept {
@@ -265,7 +285,11 @@ void append_line(std::string& out, const Record& record, const LineFormat& forma
         }
         out += ": ";
     }
-    append_escaped(out, record.message);
+    if (format.multiline) {
+        append_lines(out, record.message);
+    } else {
+        append_escaped(out, record.message);
+    }
     if (format.source && !record.file.empty()) {
         out += " (";
         append_escaped(out, base_name(record.file));

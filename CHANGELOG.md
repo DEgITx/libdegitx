@@ -65,6 +65,12 @@ Versions are `0.x` until the API settles; consumers pin commits.
     files must expect it, or pass `{.format = {.time = TimeFormat::utc}}` to `file_sink`.
   - On a terminal each category has a color of its own; `LineFormat::category_color` turns that off.
   - Laying out a line takes about a third less time than before.
+- `log`: messages of up to 1 KiB never allocate, in asynchronous mode too: `AsyncOptions` has
+  `long_messages` (blocks for those over 192 bytes, 256 by default) and `memory` (a
+  `std::pmr::memory_resource`). `LineFormat::multiline` keeps the line breaks of a message. A
+  synchronous statement costs about 30 ns less with MSVC.
+- `json`: a `float` is written with the shortest text that reads back as the same float: `0.1`, was
+  `0.10000000149011612`.
 - Build:
   - Android is recognized also when CC and CXX are the NDK's clang wrappers and no toolchain file is
     used. Before, such a build took the target for Linux and lacked `logcat_sink`.

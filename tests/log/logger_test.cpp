@@ -5,12 +5,14 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <memory>
 #include <source_location>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "log/capture_sink.hpp"
@@ -93,6 +95,20 @@ TEST_F(LoggerTest, LongMessagesAreKeptWhole) {
     }();
     DEGITX_LOG_INFO(kLogTest, "{}|{}", long_text, cyrillic);
     EXPECT_EQ(sink().messages(), std::vector<std::string>{long_text + "|" + cyrillic});
+}
+
+// Around the size of the stack buffer: what does not fit is formatted a second time.
+TEST_F(LoggerTest, MessagesAtTheLimitOfTheStackBuffer) {
+    std::vector<std::string> expected;
+    for (const std::size_t size : {0U, 1U, 1023U, 1024U, 1025U, 5000U}) {
+        std::string text(size, 'x');
+        if (!text.empty()) {
+            text.back() = 'z';
+        }
+        DEGITX_LOG_INFO(kLogTest, "{}", text);
+        expected.push_back(std::move(text));
+    }
+    EXPECT_EQ(sink().messages(), expected);
 }
 
 TEST_F(LoggerTest, RuntimeFormatErrorsAreReported) {

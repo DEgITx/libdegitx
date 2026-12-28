@@ -1,9 +1,11 @@
-#include <degitx/core/array.hpp>
 #include <degitx/core/assert.hpp>
 #include <degitx/core/compiler.hpp>
 #include <degitx/core/cpu_relax.hpp>
 #include <degitx/core/detail/immortal.hpp>
+#include <degitx/core/detail/text.hpp>
+#include <degitx/core/detail/uninitialized.hpp>
 #include <degitx/core/mpmc_queue.hpp>
+#include <degitx/core/pmr_allocator.hpp>
 #include <degitx/core/scope_exit.hpp>
 #include <degitx/core/time.hpp>
 #include <degitx/log/logger.hpp>
@@ -18,6 +20,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <memory_resource>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -57,6 +60,103 @@ public:
     ~DeliveringScope() { t_delivering = false; }
 };
 
+// Statements format into a buffer of this size on the stack, and the asynchronous queue keeps
+// blocks of it for the messages its slots cannot hold: up to here, logging does not allocate.
+constexpr std::size_t kMessageBufferSize = 1024;
+
+// The blocks for messages longer than a queue slot holds, allocated once with the queue. The free
+// ones are a stack: the block used last is the one still in the cache. Not an MpmcQueue, which
+// reports itself full while another thread is in the middle of taking an element: a block that
+// could not be given back would be lost.
+class LongMessages {
+public:
+    LongMessages(std::size_t count, std::pmr::memory_resource* memory)
+        : text_(count * kMessageBufferSize, memory), next_(count, memory) {
+        for (std::size_t i = 0; i < count; ++i) {
+            std::construct_at(next_.data() + i);
+            push(static_cast<std::uint32_t>(i));
+        }
+    }
+
+    // A block, or nullptr when all are in use.
+    [[nodiscard]] char* take() noexcept {
+        std::uint64_t head = head_.load(std::memory_order_acquire);
+        while (true) {
+            const auto top = static_cast<std::uint32_t>(head);
+            if (top == 0) {
+                return nullptr;
+            }
+            // Another thread may take this block first and give it back on top of a different one:
+            // the change count in the upper half of the head fails the exchange then.
+            const std::uint32_t below = next_.data()[top - 1].load(std::memory_order_relaxed);
+            if (head_.compare_exchange_weak(head, successor(head, below), std::memory_order_acquire,
+                                            std::memory_order_acquire)) {
+                return text_.data() + (std::size_t{top - 1} * kMessageBufferSize);
+            }
+        }
+    }
+
+    void give_back(const char* block) noexcept {
+        push(static_cast<std::uint32_t>(static_cast<std::size_t>(block - text_.data()) /
+                                        kMessageBufferSize));
+    }
+
+private:
+    using Link = std::atomic<std::uint32_t>; // the number of a block plus one; 0 ends the stack
+
+    [[nodiscard]] static std::uint64_t successor(std::uint64_t head, std::uint32_t top) noexcept {
+        return (((head >> 32U) + 1) << 32U) | top;
+    }
+
+    void push(std::uint32_t block) noexcept {
+        std::uint64_t head = head_.load(std::memory_order_relaxed);
+        do {
+            next_.data()[block].store(static_cast<std::uint32_t>(head), std::memory_order_relaxed);
+        } while (!head_.compare_exchange_weak(head, successor(head, block + 1),
+                                              std::memory_order_release,
+                                              std::memory_order_relaxed));
+    }
+
+    degitx::detail::RawBuffer<char, PmrAllocator<char>> text_;
+    degitx::detail::RawBuffer<Link, PmrAllocator<Link>> next_;
+    std::atomic<std::uint64_t> head_{0};
+};
+
+// The text of one long message: a block of LongMessages if one is free and large enough, else heap.
+class LongText {
+public:
+    LongText() noexcept = default;
+    LongText(std::size_t size, LongMessages& blocks) noexcept {
+        if (size <= kMessageBufferSize) {
+            data_ = blocks.take();
+        }
+        if (data_ != nullptr) {
+            blocks_ = &blocks;
+        } else {
+            data_ = std::make_unique_for_overwrite<char[]>(size).release();
+        }
+    }
+    LongText(LongText&& other) noexcept
+        : data_(std::exchange(other.data_, nullptr)),
+          blocks_(std::exchange(other.blocks_, nullptr)) {}
+    LongText(const LongText&) = delete;
+    LongText& operator=(const LongText&) = delete;
+    LongText& operator=(LongText&&) = delete;
+    ~LongText() {
+        if (blocks_ != nullptr) {
+            blocks_->give_back(data_);
+        } else {
+            const std::unique_ptr<char[]> heap(data_);
+        }
+    }
+
+    [[nodiscard]] char* data() const noexcept { return data_; }
+
+private:
+    char* data_ = nullptr;
+    LongMessages* blocks_ = nullptr; // null: data_ is from the heap
+};
+
 DEGITX_DISABLE_PADDING_WARNING_BEGIN
 
 // An entry of the asynchronous queue, 256 bytes: a record with its message (inline up to
@@ -66,19 +166,19 @@ public:
     static constexpr std::size_t kInlineSize = 192;
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): inline_ is filled as far as used
-    explicit QueuedRecord(const Record& record) noexcept
+    QueuedRecord(const Record& record, LongMessages& long_messages) noexcept
         : category_(record.category),
-          file_(record.file),
+          file_(record.file.data()),
           time_(record.time),
           thread_id_(record.thread_id),
           line_(record.line),
           size_(static_cast<std::uint32_t>(record.message.size())),
-          level_(record.level) {
-        char* target = inline_.data();
-        if (record.message.size() > kInlineSize) {
-            heap_ = std::make_unique<char[]>(record.message.size());
-            target = heap_.get();
-        }
+          file_size_(static_cast<std::uint32_t>(record.file.size())),
+          level_(record.level),
+          long_text_(record.message.size() > kInlineSize
+                         ? LongText(record.message.size(), long_messages)
+                         : LongText()) {
+        char* const target = long_text_.data() != nullptr ? long_text_.data() : inline_.data();
         if (!record.message.empty()) {
             std::memcpy(target, record.message.data(), record.message.size());
         }
@@ -89,34 +189,41 @@ public:
         std::uint64_t ticket = 0;
     };
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): a token has no message
-    explicit QueuedRecord(FlushToken token) noexcept
-        : category_(nullptr), thread_id_(token.ticket), line_(0), size_(0), level_(Level::off) {}
+    QueuedRecord(FlushToken token, const LongMessages& /*long_messages*/) noexcept
+        : category_(nullptr),
+          file_(nullptr),
+          thread_id_(token.ticket),
+          line_(0),
+          size_(0),
+          file_size_(0),
+          level_(Level::off) {}
 
     [[nodiscard]] bool is_flush_token() const noexcept { return category_ == nullptr; }
     [[nodiscard]] std::uint64_t ticket() const noexcept { return thread_id_; }
 
     [[nodiscard]] Record record() const noexcept {
-        const char* const data = heap_ ? heap_.get() : inline_.data();
+        const char* const data = long_text_.data() != nullptr ? long_text_.data() : inline_.data();
         return Record{
             .level = level_,
             .category = category_,
             .time = time_,
             .thread_id = thread_id_,
             .message = std::string_view(data, size_),
-            .file = file_,
+            .file = std::string_view(file_, file_size_),
             .line = line_,
         };
     }
 
 private:
     const Category* category_;
-    std::string_view file_; // __FILE__: a string literal, alive for the whole program
+    const char* file_; // __FILE__: a string literal, alive for the whole program
     UtcTime time_;
     std::uint64_t thread_id_;
     std::uint32_t line_;
     std::uint32_t size_;
+    std::uint32_t file_size_;
     Level level_;
-    std::unique_ptr<char[]> heap_;         // messages longer than kInlineSize
+    LongText long_text_;                   // messages longer than kInlineSize
     std::array<char, kInlineSize> inline_; // not initialized: only size_ bytes are used
 };
 
@@ -124,13 +231,25 @@ DEGITX_DISABLE_PADDING_WARNING_END
 
 static_assert(sizeof(QueuedRecord) <= 256);
 
-using RecordQueue = MpmcQueue<QueuedRecord>;
+// What exists while delivery is asynchronous. The queue is destroyed first: its entries give their
+// blocks back.
+struct AsyncBuffers {
+    AsyncBuffers(const AsyncOptions& options, std::pmr::memory_resource* memory)
+        : long_messages(options.long_messages, memory), queue(options.queue_capacity, memory) {}
+
+    LongMessages long_messages;
+    MpmcQueue<QueuedRecord, PmrAllocator<QueuedRecord>> queue;
+};
 
 // cpu_relax() rounds the worker spins for more records before it sleeps (about 2-10 us).
 constexpr int kSpinRounds = 256;
 
 // Larger queues are a configuration mistake, not a wish: 16M slots would be 4 GiB.
 constexpr std::size_t kMaxQueueCapacity = std::size_t{1} << 22;
+constexpr std::size_t kMaxLongMessages = std::size_t{1} << 20;
+
+// How often flush() with a deadline looks whether a sink that is being called has returned.
+constexpr std::chrono::milliseconds kLockRetryInterval{1};
 
 enum class PushResult : std::uint8_t {
     pushed,
@@ -236,17 +355,13 @@ public:
         }
         std::unique_lock lock(delivery_, std::defer_lock);
         if (deadline) {
-#if defined(__GLIBCXX__) && DEGITX_TSAN_ENABLED
-            // libstdc++ 14 under TSan declares timed_mutex::_M_clocklock on a different
-            // condition than the steady-clock try_lock_until that calls it, which then fails to
-            // compile. Wait on the system clock there; a clock jump only moves this deadline.
-            const auto until =
-                std::chrono::system_clock::now() + (*deadline - std::chrono::steady_clock::now());
-#else
-            const auto until = *deadline;
-#endif
-            if (!lock.try_lock_until(until)) {
-                return false;
+            // Not a std::timed_mutex: it is a mutex and a condition variable in MSVC's library, and
+            // every synchronous statement would pay for a wait that only crash handlers need.
+            while (!lock.try_lock()) {
+                if (std::chrono::steady_clock::now() >= *deadline) {
+                    return false;
+                }
+                std::this_thread::sleep_for(kLockRetryInterval);
             }
         } else {
             lock.lock();
@@ -265,22 +380,28 @@ public:
                          std::format("log queue capacity {} is not in 1..{}",
                                      options.queue_capacity, kMaxQueueCapacity)};
         }
+        if (options.long_messages > kMaxLongMessages) {
+            return Error{Errc::invalid_argument,
+                         std::format("{} long log messages are more than {}", options.long_messages,
+                                     kMaxLongMessages)};
+        }
         const std::lock_guard lifecycle(lifecycle_);
         if (async_active_.load(std::memory_order_relaxed)) {
             return Error{Errc::invalid_state, "asynchronous logging is already running"};
         }
         // The analyzer loses track of unique_ptr ownership across this block (a false leak).
         // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks)
-        queue_owner_ = std::make_unique<RecordQueue>(options.queue_capacity);
-        queue_.store(queue_owner_.get(), std::memory_order_release);
+        buffers_owner_ = std::make_unique<AsyncBuffers>(
+            options, options.memory != nullptr ? options.memory : std::pmr::new_delete_resource());
+        buffers_.store(buffers_owner_.get(), std::memory_order_release);
         stop_requested_.store(false, std::memory_order_relaxed);
         worker_sleeping_.store(false, std::memory_order_relaxed);
         // NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
         try {
             worker_ = std::thread([this] { worker_main(); });
         } catch (const std::system_error& error) {
-            queue_.store(nullptr, std::memory_order_relaxed);
-            queue_owner_.reset();
+            buffers_.store(nullptr, std::memory_order_relaxed);
+            buffers_owner_.reset();
             return Error{Errc::resource_exhausted,
                          std::format("starting the log thread: {}", error.what())};
         }
@@ -311,8 +432,8 @@ public:
         stop_requested_.store(true, std::memory_order_release);
         wake_worker_now();
         worker_.join();
-        queue_.store(nullptr, std::memory_order_relaxed);
-        queue_owner_.reset();
+        buffers_.store(nullptr, std::memory_order_relaxed);
+        buffers_owner_.reset();
         notify_flush_waiters();
     }
 
@@ -331,8 +452,8 @@ private:
             return PushResult::inactive;
         }
         // NOLINTNEXTLINE(misc-const-correctness): try_emplace modifies the queue
-        RecordQueue* const queue = queue_.load(std::memory_order_acquire);
-        const bool pushed = queue->try_emplace(entry);
+        AsyncBuffers* const buffers = buffers_.load(std::memory_order_acquire);
+        const bool pushed = buffers->queue.try_emplace(entry, buffers->long_messages);
         in_flight_.fetch_sub(1, std::memory_order_release);
         if (!pushed) {
             return PushResult::full;
@@ -388,10 +509,11 @@ private:
     // it here spares every producer a wake-up system call. Bounded (a few microseconds), and
     // only right after a batch: an idle worker sleeps.
     [[nodiscard]] bool spin_for_more() const noexcept {
-        const RecordQueue* const queue = queue_.load(std::memory_order_acquire);
+        const AsyncBuffers* const buffers = buffers_.load(std::memory_order_acquire);
         const int rounds = spin_rounds_.load(std::memory_order_relaxed);
         for (int i = 0; i < rounds; ++i) {
-            if (queue->size_approx() != 0 || stop_requested_.load(std::memory_order_relaxed)) {
+            if (buffers->queue.size_approx() != 0 ||
+                stop_requested_.load(std::memory_order_relaxed)) {
                 return true;
             }
             cpu_relax();
@@ -405,10 +527,10 @@ private:
         {
             const std::lock_guard lock(delivery_);
             const DeliveringScope delivering;
-            const RecordQueue* const queue = queue_.load(std::memory_order_acquire);
+            const AsyncBuffers* const buffers = buffers_.load(std::memory_order_acquire);
             // Bounded, so sinks are flushed and the lock is released under sustained load.
-            taken =
-                drain_locked(queue == nullptr ? 0 : std::max<std::size_t>(queue->capacity(), 256));
+            taken = drain_locked(
+                buffers == nullptr ? 0 : std::max<std::size_t>(buffers->queue.capacity(), 256));
             if (taken != 0) {
                 finish_batch_locked();
             }
@@ -420,13 +542,13 @@ private:
     }
 
     std::size_t drain_locked(std::size_t limit) noexcept {
-        RecordQueue* const queue = queue_.load(std::memory_order_acquire);
-        if (queue == nullptr) {
+        AsyncBuffers* const buffers = buffers_.load(std::memory_order_acquire);
+        if (buffers == nullptr) {
             return 0;
         }
         std::size_t taken = 0;
         while (taken < limit) {
-            const std::optional<QueuedRecord> entry = queue->try_pop();
+            const std::optional<QueuedRecord> entry = buffers->queue.try_pop();
             if (!entry) {
                 break;
             }
@@ -483,8 +605,9 @@ private:
     wait_for_worker(std::optional<std::chrono::steady_clock::time_point> deadline) noexcept {
         const std::uint64_t ticket = next_ticket_.fetch_add(1, std::memory_order_relaxed) + 1;
         flush_waiters_.fetch_add(1, std::memory_order_seq_cst);
-        const ScopeExit unregister{
-            [this] { flush_waiters_.fetch_sub(1, std::memory_order_relaxed); }};
+        const ScopeExit unregister{[this] {
+            flush_waiters_.fetch_sub(1, std::memory_order_relaxed);
+        }};
         bool pushed = false;
         std::unique_lock lock(flush_mutex_);
         while (true) {
@@ -529,7 +652,7 @@ private:
     // Read on every statement; written only by configuration changes.
     alignas(kDestructiveInterferenceSize) std::atomic<bool> has_sinks_{false};
     std::atomic<bool> async_active_{false};
-    std::atomic<RecordQueue*> queue_{nullptr};
+    std::atomic<AsyncBuffers*> buffers_{nullptr};
 
     // Written by every asynchronous statement.
     alignas(kDestructiveInterferenceSize) std::atomic<std::uint32_t> in_flight_{0};
@@ -544,13 +667,13 @@ private:
     std::atomic<int> spin_rounds_{kSpinRounds};
 
     // Delivery: guards sinks_ and reported_dropped_, and serializes all calls into sinks.
-    alignas(kDestructiveInterferenceSize) std::timed_mutex delivery_;
+    alignas(kDestructiveInterferenceSize) std::mutex delivery_;
     std::vector<std::shared_ptr<Sink>> sinks_;
     std::uint64_t reported_dropped_ = 0;
 
     // Asynchronous delivery. lifecycle_ serializes start and stop.
     std::mutex lifecycle_;
-    std::unique_ptr<RecordQueue> queue_owner_;
+    std::unique_ptr<AsyncBuffers> buffers_owner_;
     std::thread worker_;
 
     // flush() waiting for the worker.
@@ -652,21 +775,33 @@ void vwrite(const Category& category, Level level, const char* file, std::uint32
         logger.note_dropped();
         return;
     }
-    // Most messages fit the inline buffer; longer ones grow it on the heap.
-    Array<char, 512> message;
+    // Most messages fit the stack buffer; a longer one is formatted again, on the heap.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): used as far as it is written
+    std::array<char, kMessageBufferSize> buffer;
+    std::string heap;
+    std::string_view message;
     try {
-        std::vformat_to(std::back_inserter(message), format, args);
+        degitx::detail::CountingOutput::Target room{.position = buffer.data(),
+                                                    .end = buffer.data() + buffer.size()};
+        std::vformat_to(degitx::detail::CountingOutput(room), format, args);
+        if (room.total <= buffer.size()) {
+            message = std::string_view(buffer.data(), room.total);
+        } else {
+            heap.reserve(room.total);
+            std::vformat_to(std::back_inserter(heap), format, args);
+            message = heap;
+        }
     } catch (const std::format_error& error) {
         // Only runtime-checked parts can fail (e.g. a dynamic width argument).
-        message.clear();
-        std::format_to(std::back_inserter(message), "<format error: {}> {}", error.what(), format);
+        heap = std::format("<format error: {}> {}", error.what(), format);
+        message = heap;
     }
     logger.submit(Record{
         .level = level,
         .category = &category,
         .time = utc_now(),
         .thread_id = this_thread_id(),
-        .message = std::string_view(message.data(), message.size()),
+        .message = message,
         .file = file,
         .line = line,
     });
