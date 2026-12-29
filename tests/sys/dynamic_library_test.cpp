@@ -61,5 +61,36 @@ TEST(DynamicLibraryTest, MissingLibraries) {
     EXPECT_FALSE(DynamicLibrary().is_open());
 }
 
+int own_variable = 0; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+TEST(DynamicLibraryTest, TellsItsAddresses) {
+    Result<DynamicLibrary> library = DynamicLibrary::open(kLibrary);
+    ASSERT_TRUE(library) << library.error().message();
+    EXPECT_TRUE(library->contains(library->symbol(kFunction).value()));
+    EXPECT_FALSE(library->contains(&own_variable));
+    const int local = 0;
+    EXPECT_FALSE(library->contains(&local));
+    EXPECT_FALSE(library->contains(nullptr));
+    EXPECT_FALSE(DynamicLibrary().contains(&own_variable));
+}
+
+TEST(DynamicLibraryTest, TellsWhatIsLoaded) {
+    EXPECT_TRUE(DynamicLibrary::is_loaded(kLibrary));
+    EXPECT_FALSE(DynamicLibrary::is_loaded("degitx_no_such_library_42"));
+    EXPECT_FALSE(DynamicLibrary::is_loaded("./no/such/dir/library.bin"));
+    EXPECT_FALSE(DynamicLibrary::is_loaded(std::string_view("a\0b", 3)));
+#if DEGITX_OS_WINDOWS
+    // One this process has no other use for.
+    constexpr std::string_view kSpare = "msimg32.dll";
+    ASSERT_FALSE(DynamicLibrary::is_loaded(kSpare));
+    {
+        const Result<DynamicLibrary> spare = DynamicLibrary::open(kSpare);
+        ASSERT_TRUE(spare) << spare.error().message();
+        EXPECT_TRUE(DynamicLibrary::is_loaded(kSpare));
+    }
+    EXPECT_FALSE(DynamicLibrary::is_loaded(kSpare));
+#endif
+}
+
 } // namespace
 } // namespace degitx::sys

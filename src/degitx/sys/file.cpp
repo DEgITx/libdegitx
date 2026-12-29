@@ -33,12 +33,12 @@ std::string temporary_name(std::string_view path) {
     return std::format("{}.{:016x}.tmp", path, secure_random_u64());
 }
 
-// The end of a replacement: makes `file`, written as `temp`, durable and puts it at `path`. If that
-// fails, or `written` says that writing did, the temporary file is removed.
-Status finish_replacement(File file, const std::string& temp, std::string_view path,
-                          Status written) {
+// The end of a replacement: makes `file`, written as `temp`, durable if that is asked for, and puts
+// it at `path`. If that fails, or `written` says that writing did, the temporary file is removed.
+Status finish_replacement(File file, const std::string& temp, std::string_view path, Status written,
+                          Durability durability) {
     Status status = std::move(written);
-    if (status) {
+    if (status && durability == Durability::synced) {
         status = file.sync();
     }
     if (status) {
@@ -52,7 +52,7 @@ Status finish_replacement(File file, const std::string& temp, std::string_view p
         static_cast<void>(remove_file(temp));
         return status;
     }
-    return detail::sync_parent_directory(path);
+    return durability == Durability::synced ? detail::sync_parent_directory(path) : Status{};
 }
 
 Status copy_contents(File& from, File& to) {
@@ -64,6 +64,34 @@ Status copy_contents(File& from, File& to) {
         }
         DEGITX_TRY(to.write(std::span<const std::byte>(buffer).first(count)));
     }
+}
+
+// A path for a message: up to a NUL byte in it.
+std::string_view printable(std::string_view path) noexcept {
+    return path.substr(0, path.find('\0'));
+}
+
+// For std::filesystem, whose path would throw on these instead of failing.
+Status check_path(std::string_view path) {
+    if (path.empty() || path.find('\0') != std::string_view::npos || !utf8_is_valid(path)) {
+        return Error{Errc::invalid_argument, "invalid path"};
+    }
+    return {};
+}
+
+std::filesystem::path to_fs_path(std::string_view path) {
+    return {std::u8string(path.begin(), path.end())};
+}
+
+Status to_status(std::error_code code) {
+    if (!code) {
+        return {};
+    }
+    // system_category holds the native code: GetLastError() values on Windows, errno elsewhere.
+    if (DEGITX_OS_WINDOWS && code.category() == std::system_category()) {
+        return Error::from_win32(static_cast<std::uint32_t>(code.value()));
+    }
+    return Error::from_errno(code.value());
 }
 
 } // namespace
@@ -130,43 +158,51 @@ Status write_file_atomic(std::string_view path, std::string_view bytes, FileAcce
     const std::string temp = temporary_name(path);
     DEGITX_TRY_ASSIGN(File file, detail::create_like(temp, path, access));
     Status written = file.write(bytes);
-    Status status = finish_replacement(std::move(file), temp, path, std::move(written));
+    Status status =
+        finish_replacement(std::move(file), temp, path, std::move(written), Durability::synced);
     if (!status) {
         return std::move(status).error().with_context("replacing '{}'", path);
     }
     return {};
 }
 
-Status copy_file(std::string_view from, std::string_view to) {
+Status copy_file(std::string_view from, std::string_view to, Durability durability) {
     DEGITX_TRY_ASSIGN(File source, File::open(from, OpenMode::read));
     const std::string temp = temporary_name(to);
     DEGITX_TRY_ASSIGN(File copy, detail::create_like(temp, from, FileAccess::standard));
     Status written = copy_contents(source, copy);
-    Status status = finish_replacement(std::move(copy), temp, to, std::move(written));
+    Status status = finish_replacement(std::move(copy), temp, to, std::move(written), durability);
     if (!status) {
         return std::move(status).error().with_context("copying '{}' to '{}'", from, to);
     }
     return {};
 }
 
+Status remove_all(std::string_view path) {
+    Status status = check_path(path);
+    if (status) {
+        std::error_code code;
+        std::filesystem::remove_all(to_fs_path(path), code);
+        status = to_status(code);
+    }
+    if (!status) {
+        return std::move(status).error().with_context("removing '{}' with its contents",
+                                                      printable(path));
+    }
+    return {};
+}
+
 Status create_directories(std::string_view path) {
-    // std::filesystem::path would throw on these instead of failing.
-    if (path.find('\0') != std::string_view::npos || !utf8_is_valid(path)) {
-        return Error{Errc::invalid_argument, std::format("creating directory '{}': invalid path",
-                                                         path.substr(0, path.find('\0')))};
+    Status status = check_path(path);
+    if (status) {
+        std::error_code code;
+        std::filesystem::create_directories(to_fs_path(path), code);
+        status = to_status(code);
     }
-    std::error_code code;
-    std::filesystem::create_directories(
-        std::filesystem::path(std::u8string(path.begin(), path.end())), code);
-    if (!code) {
-        return {};
+    if (!status) {
+        return std::move(status).error().with_context("creating directory '{}'", printable(path));
     }
-    // system_category holds the native code: GetLastError() values on Windows, errno elsewhere.
-    Error error = Error::from_errno(code.value());
-    if (DEGITX_OS_WINDOWS && code.category() == std::system_category()) {
-        error = Error::from_win32(static_cast<std::uint32_t>(code.value()));
-    }
-    return std::move(error).with_context("creating directory '{}'", path);
+    return {};
 }
 
 Result<FileTree> list_files(std::string_view directory) {
@@ -203,7 +239,8 @@ Result<FileTree> list_files(std::string_view directory) {
             }
             tree.files.push_back({.relative_path = join_path(current.relative_path, entry.name),
                                   .path = std::move(path),
-                                  .size = info->size});
+                                  .size = info->size,
+                                  .modified = info->modified});
         }
         // Taken from the back: the first by name goes last.
         std::reverse(pending.begin() + static_cast<std::ptrdiff_t>(first_subdirectory),

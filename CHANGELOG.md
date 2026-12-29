@@ -69,6 +69,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
   `long_messages` (blocks for those over 192 bytes, 256 by default) and `memory` (a
   `std::pmr::memory_resource`). `LineFormat::multiline` keeps the line breaks of a message. A
   synchronous statement costs about 30 ns less with MSVC.
+- `log`: `flush()` ends in time under any load: it waits for a queue's length of records at most, and
+  not for the delivery lock, which a busy worker holds nearly all the time.
 - `json`: a `float` is written with the shortest text that reads back as the same float: `0.1`, was
   `0.10000000149011612`.
 - Build:
@@ -79,6 +81,19 @@ Versions are `0.x` until the API settles; consumers pin commits.
     otherwise, so that they link into shared ones: a plugin, a language binding.
   - `DEGITX_SANITIZE=thread;undefined` leaves out the `vptr` check, which TSan reported as data
     races.
+- `core`: `Array::resize_for_overwrite`, for a block about to be read into: no zeros first.
+- `sys`: what the engine dx asked the OS for by itself.
+  - `memory.hpp`: `memory_info` (physical memory) and `process_memory` (resident, peak).
+  - `os_description` in `process.hpp`: "Windows 11 Pro 24H2 (build 26100.4061)".
+  - `current_thread_name`, `ThreadPriority` and `set_current_thread_priority`.
+  - `FileInfo::modified` and `TreeFile::modified`, the time of the last write.
+  - `try_file_info` and `exists`, which do not allocate, for questions asked every frame.
+  - `remove_all`, for a directory with its contents.
+  - `copy_file(from, to, Durability::unsynced)`, for a copy that can be made again: it does not
+    wait for the disk.
+  - `DynamicLibrary::contains(address)` and `DynamicLibrary::is_loaded(name)`.
+  - Opening, renaming and removing files do not allocate when the path is under 260 bytes.
+  - `create_directories("")` fails with `Errc::invalid_argument`.
 - `sys`: `list_files`, the files of a whole directory tree, for librats, whose `util/file_tree` it
   replaces.
 - `net`: `resolve` does not look up a name whose task was cancelled before a worker got to it, so a

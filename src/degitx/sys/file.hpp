@@ -29,9 +29,11 @@
 #include <degitx/core/export.hpp>
 #include <degitx/core/result.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -148,15 +150,27 @@ read_file(std::string_view path, std::size_t max_size = (std::numeric_limits<std
 [[nodiscard]] DEGITX_API Status write_file_atomic(std::string_view path, std::string_view bytes,
                                                   FileAccess access = FileAccess::standard);
 
+// What of a finished operation a power cut may undo.
+enum class Durability : std::uint8_t {
+    synced,   // nothing: the data is on the disk (File::sync), which takes milliseconds
+    unsynced, // whatever the OS had not written yet: for a file that can be made again
+};
+
 // Copies the file `from` to `to`, with its permission bits (POSIX). An existing `to` is replaced
-// as by write_file_atomic: it is never seen half copied, and a failure leaves it as it was.
-[[nodiscard]] DEGITX_API Status copy_file(std::string_view from, std::string_view to);
+// as by write_file_atomic: other programs never see it half copied, and a failure leaves it as it
+// was. After a power cut that holds only for a synced copy.
+[[nodiscard]] DEGITX_API Status copy_file(std::string_view from, std::string_view to,
+                                          Durability durability = Durability::synced);
 
 // Renames `from` to `to`, replacing an existing `to` atomically (same file system only).
 [[nodiscard]] DEGITX_API Status rename_file(std::string_view from, std::string_view to);
 
 // Removes a file. Errc::not_found if it does not exist.
 [[nodiscard]] DEGITX_API Status remove_file(std::string_view path);
+
+// Removes the file or the directory `path` with everything in it; a link itself, not what it leads
+// to. Success if nothing is there. If it fails, part of the tree may be gone already.
+[[nodiscard]] DEGITX_API Status remove_all(std::string_view path);
 
 // Creates `path` and any missing parents; success if it already exists as a directory.
 [[nodiscard]] DEGITX_API Status create_directories(std::string_view path);
@@ -171,10 +185,25 @@ enum class FileType : std::uint8_t {
 struct FileInfo {
     FileType type = FileType::other;
     std::uint64_t size = 0; // in bytes; 0 unless `type` is file
+    // The last write, by the clock of whoever wrote; the epoch if the file system does not tell. It
+    // may be in the future, and a changed file may have the same one: file systems store it in
+    // steps of up to 2 s.
+    std::chrono::system_clock::time_point modified;
 };
 
 // What `path` leads to, symbolic links followed. Errc::not_found if nothing is there.
 [[nodiscard]] DEGITX_API Result<FileInfo> file_info(std::string_view path);
+
+// The same without the reason: nullopt if nothing is there, or the OS does not tell. For questions
+// asked over and over, such as "has it changed yet?": with a path under 260 bytes neither answer
+// allocates.
+[[nodiscard]] DEGITX_API std::optional<FileInfo> try_file_info(std::string_view path);
+
+// Whether something is at `path`. It may be gone by the time the answer is used: to read a file,
+// open it and look at the error.
+[[nodiscard]] inline bool exists(std::string_view path) {
+    return try_file_info(path).has_value();
+}
 
 struct DirectoryEntry {
     std::string name; // the last component alone, without the directory
@@ -192,6 +221,7 @@ struct TreeFile {
     std::string relative_path; // from the directory listed, separated by '/' on every system
     std::string path;          // where to open it
     std::uint64_t size = 0;
+    std::chrono::system_clock::time_point modified; // as in FileInfo
 };
 
 struct FileTree {

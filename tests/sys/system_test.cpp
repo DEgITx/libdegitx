@@ -2,6 +2,7 @@
 #include <degitx/core/utf16.hpp>
 #include <degitx/sys/environment.hpp>
 #include <degitx/sys/file.hpp>
+#include <degitx/sys/memory.hpp>
 #include <degitx/sys/process.hpp>
 #include <degitx/sys/random.hpp>
 #include <degitx/sys/thread.hpp>
@@ -9,8 +10,12 @@
 #include <gtest/gtest.h>
 #include <support/temp_dir.hpp>
 
-#if DEGITX_OS_APPLE
+#if DEGITX_OS_WINDOWS
+#include <windows.h>
+#elif DEGITX_OS_APPLE
 #include <pthread.h>
+#else
+#include <sys/resource.h>
 #endif
 
 #include <algorithm>
@@ -20,8 +25,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <iostream>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace degitx::sys {
@@ -89,6 +97,39 @@ TEST(ProcessTest, HostName) {
     EXPECT_EQ(name->find('\0'), std::string::npos);
 }
 
+TEST(ProcessTest, OsDescription) {
+    const std::string os = os_description();
+    std::cout << "os: " << os << '\n'; // for the test log
+    EXPECT_EQ(os.find('\0'), std::string::npos);
+#if DEGITX_OS_WINDOWS
+    EXPECT_TRUE(os.starts_with("Windows ")) << os;
+    EXPECT_NE(os.find("(build "), std::string::npos) << os;
+#elif DEGITX_OS_ANDROID
+    EXPECT_TRUE(os.starts_with("Android ")) << os;
+#elif DEGITX_OS_LINUX
+    EXPECT_NE(os.find("Linux "), std::string::npos) << os;
+#endif
+}
+
+TEST(MemoryTest, MachineAndProcess) {
+    const MemoryInfo machine = memory_info();
+    EXPECT_GT(machine.total, std::uint64_t{64} << 20U);
+    EXPECT_GT(machine.available, 0U);
+    EXPECT_LE(machine.available, machine.total);
+
+    const ProcessMemory before = process_memory();
+    EXPECT_GT(before.resident, std::uint64_t{100} << 10U);
+    EXPECT_LT(before.resident, machine.total);
+    EXPECT_GE(before.peak_resident + (std::uint64_t{1} << 20U), before.resident); // read apart
+
+    constexpr std::size_t kSize = std::size_t{64} << 20U;
+    {
+        const std::vector<std::byte> touched(kSize, std::byte{1});
+        EXPECT_GT(process_memory().resident, before.resident + (kSize / 2)) << touched.size();
+    }
+    EXPECT_GT(process_memory().peak_resident, before.resident + (kSize / 2));
+}
+
 #if DEGITX_OS_APPLE
 std::string thread_name() {
     std::array<char, 64> name{};
@@ -136,6 +177,64 @@ TEST(ThreadTest, IdsAndNames) {
 #else
     EXPECT_EQ(long_name, "abcdefghijklmn");
 #endif
+#endif
+}
+
+TEST(ThreadTest, RemembersItsName) {
+    std::thread([] {
+        EXPECT_EQ(current_thread_name(), "");
+        set_current_thread_name("render");
+        EXPECT_EQ(current_thread_name(), "render");
+        set_current_thread_name(current_thread_name().substr(2)); // its own storage
+        EXPECT_EQ(current_thread_name(), "nder");
+        // 62 ASCII bytes, then a two-byte character that must not be split at 63.
+        const std::string head(62, 'x');
+        set_current_thread_name(head + "\xD0\x96");
+        EXPECT_EQ(current_thread_name(), head);
+        EXPECT_EQ(current_thread_name().data()[head.size()], '\0');
+        set_current_thread_name(std::string_view("a\0b", 3));
+        EXPECT_EQ(current_thread_name(), "a");
+        set_current_thread_name("");
+        EXPECT_EQ(current_thread_name(), "");
+    }).join();
+#if DEGITX_OS_WINDOWS
+    std::thread([] {
+        set_current_thread_name("\xD0\x96-1");
+        PWSTR name = nullptr;
+        ASSERT_GE(::GetThreadDescription(::GetCurrentThread(), &name), 0);
+        EXPECT_EQ(std::wstring_view(name), L"\x0416-1");
+        ::LocalFree(name);
+    }).join();
+#endif
+}
+
+TEST(ThreadTest, Priority) {
+    // A thread of its own: what is lowered cannot always be raised again.
+    std::thread([] {
+        const Status low = set_current_thread_priority(ThreadPriority::low);
+        EXPECT_TRUE(low) << low.error().message();
+#if DEGITX_OS_WINDOWS
+        EXPECT_EQ(::GetThreadPriority(::GetCurrentThread()), THREAD_PRIORITY_BELOW_NORMAL);
+        for (const auto& [priority, expected] :
+             {std::pair{ThreadPriority::high, THREAD_PRIORITY_ABOVE_NORMAL},
+              std::pair{ThreadPriority::time_critical, THREAD_PRIORITY_TIME_CRITICAL},
+              std::pair{ThreadPriority::normal, THREAD_PRIORITY_NORMAL}}) {
+            EXPECT_TRUE(set_current_thread_priority(priority));
+            EXPECT_EQ(::GetThreadPriority(::GetCurrentThread()), expected);
+        }
+#elif DEGITX_OS_LINUX || DEGITX_OS_ANDROID
+        const auto id = static_cast<id_t>(current_thread_id());
+        EXPECT_EQ(::getpriority(PRIO_PROCESS, id), 10);
+        const Status high = set_current_thread_priority(ThreadPriority::high);
+        if (high) {
+            EXPECT_EQ(::getpriority(PRIO_PROCESS, id), -10);
+        } else {
+            EXPECT_EQ(high.error().code(), Errc::permission_denied) << high.error().message();
+        }
+#endif
+    }).join();
+#if DEGITX_OS_LINUX || DEGITX_OS_ANDROID
+    EXPECT_EQ(::getpriority(PRIO_PROCESS, static_cast<id_t>(current_thread_id())), 0);
 #endif
 }
 

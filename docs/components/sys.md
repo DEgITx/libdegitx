@@ -1,21 +1,22 @@
 # degitx::sys
 
 The operating system, portably: errors, files, mapped files, shared libraries, standard
-directories, environment, OS randomness, the CPU, process and thread information. Everything OS-specific lives in `src/degitx/sys/platform/`;
+directories, environment, OS randomness, the CPU, memory, process and thread information. Everything OS-specific lives in `src/degitx/sys/platform/`;
 public headers include no OS headers.
 
 | Header | Contents |
 |---|---|
 | `error.hpp` | `last_os_error()` |
-| `file.hpp` | `File`, `OpenMode`, `read_file`, `write_file`, `write_file_atomic`, `FileAccess`, `copy_file`, `rename_file`, `remove_file`, `create_directories`, `file_info`, `FileInfo`, `FileType`, `list_directory`, `DirectoryEntry`, `list_files`, `FileTree`, `TreeFile` |
+| `file.hpp` | `File`, `OpenMode`, `read_file`, `write_file`, `write_file_atomic`, `FileAccess`, `copy_file`, `Durability`, `rename_file`, `remove_file`, `remove_all`, `create_directories`, `file_info`, `try_file_info`, `exists`, `FileInfo`, `FileType`, `list_directory`, `DirectoryEntry`, `list_files`, `FileTree`, `TreeFile` |
 | `mapped_file.hpp` | `MappedFile` (read-only) |
 | `dynamic_library.hpp` | `DynamicLibrary` |
 | `paths.hpp` | `join_path`, `parent_path`, `file_name`, `app_dir`, `AppDir`, `temp_dir` |
 | `cpu.hpp` | `cpu_info`, `CpuInfo`, `CpuFeature`, `CpuFeatureSet`, `CpuCore`, `CpuCaches` |
 | `environment.hpp` | `get_env` |
 | `random.hpp` | `secure_random`, `secure_random_u64` |
-| `process.hpp` | `process_id`, `executable_path`, `host_name` |
-| `thread.hpp` | `set_current_thread_name`, `current_thread_id`, `set_current_thread_affinity`, `current_cpu` |
+| `memory.hpp` | `memory_info`, `MemoryInfo`, `process_memory`, `ProcessMemory` |
+| `process.hpp` | `process_id`, `executable_path`, `host_name`, `os_description` |
+| `thread.hpp` | `set_current_thread_name`, `current_thread_name`, `set_current_thread_priority`, `ThreadPriority`, `current_thread_id`, `set_current_thread_affinity`, `current_cpu` |
 | `sys.hpp` | all of the above |
 
 UTF-8 ⇄ UTF-16 conversion is in core (`<degitx/core/utf16.hpp>`). It is pure code, so it is
@@ -61,6 +62,14 @@ tested on every platform, not only on Windows.
   walk that enters only `FileType::directory` cannot go round in a circle. On Windows junctions are
   links; other reparse points (files kept in the cloud, deduplicated ones) are what they look like.
   Entries are ordered by name, so the result does not depend on the file system.
+- **`FileInfo::modified`** is a `system_clock` time on every platform, so an age is
+  `system_clock::now() - info.modified`. Compare it for equality to see a change: it may be in the
+  future, and file systems store it in steps of up to 2 s.
+- **`try_file_info`** and **`exists`** answer without a reason and, for paths under 260 bytes,
+  without allocating in either case. They are for programs that ask every frame whether a file
+  has changed; `file_info` builds a message when the file is missing.
+- **`remove_all`** removes links, not what they lead to. A path that `std::filesystem` would throw
+  on is `Errc::invalid_argument`, and so is an empty one.
 - **`list_files`** is that walk: the files at any depth, in an order that depends on the names
   alone.
   - A link to a file counts as the file. What is left out (links to directories and to nothing,
@@ -69,7 +78,8 @@ tested on every platform, not only on Windows.
   - It opens every file on Windows to ask its size, since the directory has an old one while the
     file is being written. A large tree takes time: call it through `offload` from a loop.
 - **`copy_file`** writes a temporary file next to the destination and renames it over, like
-  `write_file_atomic`.
+  `write_file_atomic`. `Durability::unsynced` leaves out the wait for the disk, most of the time a
+  copy takes: for a file that can be made again.
 - **`read_file`** reads until the end instead of trusting the reported size. Files in `/proc`
   report 0, and a file may grow while it is read. `max_size` bounds memory for untrusted paths.
 - **`write_file_atomic`** never leaves a mix of old and new content, for readers or after a
@@ -113,6 +123,10 @@ tested on every platform, not only on Windows.
 - **On POSIX:** `RTLD_NOW | RTLD_LOCAL`. `dlopen` has no error code, so the category is
   `not_found` when the message says the file is missing and `invalid_argument` otherwise.
 - **`function<F>()`** converts the symbol to a function pointer type.
+- **`contains(address)`** tells whether code, a variable or a string literal belongs to the library,
+  and **`is_loaded(name)`** whether the OS still has it after the last close. Both are for unloading
+  a plugin: first find what points into it, then see whether it is gone. glibc may keep a library
+  with unique symbols or pending `thread_local` destructors.
 
 ## Standard directories
 
@@ -184,10 +198,22 @@ Verified machines:
   `Error`.
 - **`executable_path`** resolves symbolic links on Linux, Android and Apple (`/proc/self/exe`,
   `_NSGetExecutablePath` + `realpath`).
+- **`os_description`** is for logs and bug reports. On Windows it comes from the registry, where
+  Windows 11 still calls itself 10: the build number tells them apart. On Linux it is `PRETTY_NAME`
+  of `os-release` with the kernel release.
+- **`memory_info`, `process_memory`** ask the OS on every call and do not allocate. On Linux the peak
+  is `VmHWM`, not `ru_maxrss`: a process inherits the latter from the one that started it.
 - **`host_name`** is for display and announcements. On Windows it is the DNS host name, not the
   upper-case NetBIOS one, which stops at 15 characters. Android devices answer `localhost`.
 - **Thread names.** Linux and Android keep 15 bytes, Apple 63; names are cut at a UTF-8 boundary.
   Windows uses `SetThreadDescription`.
+  `current_thread_name` reads the copy the library keeps (63 bytes) and asks nothing of the OS, so a
+  crash handler may call it.
+- **`set_current_thread_priority`** has four steps:
+  - Windows: `SetThreadPriority`;
+  - Linux and Android: the nice value, which Linux has per thread. Raising it needs a right most
+    programs do not have (`Errc::permission_denied`), so a lowered thread stays low;
+  - Apple: QoS classes.
 - **`current_thread_id`** is the id debuggers show: `gettid`, `GetCurrentThreadId` or
   `pthread_threadid_np`.
 
@@ -207,7 +233,9 @@ Verified machines:
   - `/proc` reads;
   - environment values (non-ASCII, longer than the first buffer);
   - randomness distribution;
-  - the executable path, thread ids, and name truncation at a UTF-8 boundary;
+  - the executable path, thread ids, priorities, and name truncation at a UTF-8 boundary;
+  - modification times against `std::filesystem`, `remove_all` next to a link;
+  - the resident size growing with 64 MiB of touched memory;
   - CPU count invariants (cores, logical CPUs, P + E), baseline features per architecture;
   - pinning a thread and reading `current_cpu` back;
   - loading a system library and calling a function from it, plus missing libraries and
@@ -221,7 +249,5 @@ Verified machines:
 
 ## Not yet
 
-- **Memory and OS version information** (as in ii's `memory_info` / `os_info`), when a consumer
-  needs them for diagnostics.
 - **System-wide directories** for services (`ProgramData`, `/var/lib` outside systemd), with the
   service host (stage 13).

@@ -5,6 +5,7 @@
 #include <support/counting_resource.hpp>
 #include <support/tracked.hpp>
 
+#include <algorithm>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -770,6 +771,28 @@ TEST_F(ArrayTest, InlineElementsAcrossResources) {
     }
     EXPECT_EQ(left.bytes, 0);
     EXPECT_EQ(right.bytes, 0);
+}
+
+template <class A>
+concept ResizesForOverwrite = requires(A& a) { a.resize_for_overwrite(1); };
+static_assert(ResizesForOverwrite<Array<char, 4>>);
+static_assert(!ResizesForOverwrite<Array<std::string>>);
+
+TEST_F(ArrayTest, ResizeForOverwrite) {
+    Array<unsigned char, 4> v{1, 2, 3};
+    v.resize_for_overwrite(2);
+    EXPECT_EQ(v.size(), 2U);
+    EXPECT_EQ(v[1], 2);
+    v.resize_for_overwrite(1000); // moves to the heap, keeps what was there
+    ASSERT_EQ(v.size(), 1000U);
+    EXPECT_EQ(v[0], 1);
+    EXPECT_EQ(v[1], 2);
+    std::ranges::fill(v, static_cast<unsigned char>(7));
+    const unsigned char* const data = v.data();
+    v.resize_for_overwrite(0);
+    EXPECT_TRUE(v.empty());
+    v.resize_for_overwrite(1000); // within the capacity: nothing moves
+    EXPECT_EQ(v.data(), data);
 }
 
 TEST(ArrayDeathTest, SizeOverflowIsChecked) {

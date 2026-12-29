@@ -59,6 +59,15 @@ public:
         return reinterpret_cast<F>(address); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
     }
 
+    // Whether `address` lies in this library: in its code, its variables or its string literals.
+    // Finds what still points into a library before it is unloaded.
+    [[nodiscard]] DEGITX_API bool contains(const void* address) const noexcept;
+
+    // Whether the library `name` (as in open) is in the process now, whoever loaded it. Closing the
+    // last DynamicLibrary does not always unload one: glibc keeps those with unique symbols or
+    // pending thread_local destructors, and then their variables keep their values.
+    [[nodiscard]] DEGITX_API static bool is_loaded(std::string_view name);
+
     // The OS handle (HMODULE / dlopen handle).
     [[nodiscard]] void* native_handle() const noexcept { return handle_; }
 

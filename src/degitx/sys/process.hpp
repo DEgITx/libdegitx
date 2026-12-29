@@ -25,4 +25,11 @@ namespace degitx::sys {
 // an address, and phones tend to be "localhost".
 [[nodiscard]] DEGITX_API Result<std::string> host_name();
 
+// The operating system for logs and bug reports, for people to read:
+//   "Windows 11 Pro 24H2 (build 26100.4061)"
+//   "Debian GNU/Linux 12 (bookworm), Linux 6.6.31+rpt-rpi-v8"
+//   "macOS 15.3.1 (24D70)"
+// Never empty. The form may change: do not parse it.
+[[nodiscard]] DEGITX_API std::string os_description();
+
 } // namespace degitx::sys

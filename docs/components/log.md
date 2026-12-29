@@ -147,10 +147,14 @@ int main(int argc, char** argv) {
     every record whose statement returned before the call is delivered by then, even under
     continuous logging from other threads.
   - A full queue is retried whenever the worker frees room.
+  - The token does not fit into a full queue, and under overload may never do. Then it is enough
+    that the worker takes a queue's length of entries more: whatever was logged before is among them.
+  - The worker flushes the sinks before it reports, so `flush()` does not take the delivery lock: a
+    busy worker holds that nearly all the time.
   - `flush(timeout)` gives up at the deadline: a stuck sink or a dead worker must not hang a
-    crash handler. Called from a sink it returns `false` at once. For the sinks it tries the lock
-    every millisecond: a `std::timed_mutex` would cost every synchronous statement about 30 ns with
-    MSVC.
+    crash handler. Called from a sink it returns `false` at once. In synchronous
+    mode it looks for a free lock a thousand times in a row every millisecond: a `std::timed_mutex`
+    would cost every synchronous statement about 30 ns with MSVC.
 - **`assert_handler`** (for `set_assert_handler`):
   - logs the failure as an error in `degitx.assert` and flushes, for at most one second;
   - writes the standard stderr report too, if there are no sinks or the flush did not
@@ -212,7 +216,7 @@ everywhere.
     - start/stop exclusivity and validation, move semantics;
     - many producers without loss;
     - overflow drops and the report;
-    - `flush` with a stuck sink (the deadline holds) and without (it waits);
+    - `flush` with a stuck sink (the deadline holds) and without (it waits), and under overload;
     - stop delivering a blocked backlog;
     - start/stop cycles while three threads log (the dx regression: nothing lost or
       reordered);

@@ -1,17 +1,22 @@
 #include <degitx/core/assert.hpp>
+#include <degitx/core/parse.hpp>
 #include <degitx/core/utf16.hpp>
 #include <degitx/sys/environment.hpp>
 #include <degitx/sys/error.hpp>
+#include <degitx/sys/memory.hpp>
+#include <degitx/sys/platform/thread_platform.hpp>
 #include <degitx/sys/platform/windows.hpp>
 #include <degitx/sys/process.hpp>
 #include <degitx/sys/random.hpp>
 #include <degitx/sys/thread.hpp>
 
 #include <bcrypt.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
@@ -94,9 +99,78 @@ Result<std::string> host_name() {
     return utf16_to_utf8(name);
 }
 
-void set_current_thread_name(std::string_view name) {
-    const std::u16string wide = utf8_to_utf16(name).value_or(std::u16string());
-    ::SetThreadDescription(::GetCurrentThread(), detail::wide_ptr(wide));
+std::string os_description() {
+    // The registry, because GetVersionEx answers with the version the manifest of the program
+    // names. There is no other source for the edition either.
+    const char* key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    std::string text = detail::registry_string(key, "ProductName");
+    const std::string build = detail::registry_string(key, "CurrentBuildNumber");
+    if (text.empty()) {
+        text = "Windows";
+    }
+    // Windows 11 still calls itself 10 there; the builds from 22000 are 11.
+    constexpr std::string_view kTen = "Windows 10";
+    if (text.starts_with(kTen) && parse_int<int>(build).value_or(0) >= 22000) {
+        text.replace(0, kTen.size(), "Windows 11");
+    }
+    if (const std::string release = detail::registry_string(key, "DisplayVersion");
+        !release.empty()) {
+        text += ' ' + release;
+    }
+    if (!build.empty()) {
+        DWORD revision = 0;
+        DWORD size = sizeof(revision);
+        const bool known = ::RegGetValueA(HKEY_LOCAL_MACHINE, key, "UBR", RRF_RT_REG_DWORD, nullptr,
+                                          &revision, &size) == ERROR_SUCCESS;
+        text += known ? std::format(" (build {}.{})", build, revision)
+                      : std::format(" (build {})", build);
+    }
+    return text;
+}
+
+MemoryInfo memory_info() noexcept {
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (::GlobalMemoryStatusEx(&status) == 0) {
+        return {};
+    }
+    return {.total = status.ullTotalPhys, .available = status.ullAvailPhys};
+}
+
+ProcessMemory process_memory() noexcept {
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (::K32GetProcessMemoryInfo(::GetCurrentProcess(), &counters, sizeof(counters)) == 0) {
+        return {};
+    }
+    return {.resident = counters.WorkingSetSize, .peak_resident = counters.PeakWorkingSetSize};
+}
+
+void detail::set_os_thread_name(std::string_view name) noexcept {
+    WideText wide;
+    if (wide.assign(name)) {
+        ::SetThreadDescription(::GetCurrentThread(), wide.c_str());
+    }
+}
+
+Status set_current_thread_priority(ThreadPriority priority) {
+    int value = THREAD_PRIORITY_NORMAL;
+    switch (priority) {
+    case ThreadPriority::low:
+        value = THREAD_PRIORITY_BELOW_NORMAL;
+        break;
+    case ThreadPriority::normal:
+        break;
+    case ThreadPriority::high:
+        value = THREAD_PRIORITY_ABOVE_NORMAL;
+        break;
+    case ThreadPriority::time_critical:
+        value = THREAD_PRIORITY_TIME_CRITICAL;
+        break;
+    }
+    if (::SetThreadPriority(::GetCurrentThread(), value) == 0) {
+        return last_os_error().with_context("SetThreadPriority");
+    }
+    return {};
 }
 
 std::uint64_t current_thread_id() noexcept {

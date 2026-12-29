@@ -7,10 +7,12 @@
 #include <support/temp_dir.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -238,6 +240,10 @@ TEST(FileTest, CopyFile) {
     ASSERT_TRUE(write_file(from, "new"));
     ASSERT_TRUE(copy_file(from, to)); // replaces
     EXPECT_EQ(read_file(to).value(), "new");
+    ASSERT_TRUE(write_file(from, "newer"));
+    ASSERT_TRUE(copy_file(from, to, Durability::unsynced));
+    EXPECT_EQ(read_file(to).value(), "newer");
+    ASSERT_TRUE(write_file(to, "new"));
 
     // A failure leaves the destination and no temporary file.
     EXPECT_EQ(copy_file(dir.file("missing"), to).error().code(), Errc::not_found);
@@ -265,6 +271,93 @@ TEST(FileTest, FileInfo) {
     EXPECT_EQ(missing.error().code(), Errc::not_found);
     EXPECT_NE(missing.error().message().find("missing"), std::string::npos);
     EXPECT_FALSE(file_info(""));
+}
+
+TEST(FileTest, FileInfoWithoutTheReason) {
+    const TempDir dir;
+    // Longer than the buffer on the stack, though not than what Windows opens: its "./" are not
+    // part of the name.
+    std::string long_path = dir.path().string();
+    for (int i = 0; i < 150; ++i) {
+        long_path += "/.";
+    }
+    long_path += "/f";
+    for (const std::string& path : {dir.file("\xD1\x82\xD0\xB5\xD1\x81\xD1\x82"), dir.file("f")}) {
+        EXPECT_FALSE(try_file_info(path));
+        EXPECT_FALSE(exists(path));
+        ASSERT_TRUE(write_file(path, "12345"));
+        const std::optional<FileInfo> file = try_file_info(path);
+        ASSERT_TRUE(file);
+        EXPECT_EQ(file->type, FileType::file);
+        EXPECT_EQ(file->size, 5U);
+        EXPECT_EQ(file->modified, file_info(path)->modified);
+        EXPECT_TRUE(exists(path));
+    }
+#if !DEGITX_OS_WINDOWS // GetFileAttributesEx counts the characters before it drops the "."
+    ASSERT_TRUE(try_file_info(long_path));
+    EXPECT_EQ(try_file_info(long_path)->size, 5U);
+#endif
+    EXPECT_FALSE(try_file_info(long_path + "missing"));
+    EXPECT_TRUE(exists(dir.path().string())); // a directory
+    EXPECT_FALSE(exists(""));
+    EXPECT_FALSE(exists(std::string_view("f\0g", 3)));
+    EXPECT_FALSE(exists("\xFF\xFE"));
+}
+
+TEST(FileTest, ModificationTime) {
+    using namespace std::chrono_literals;
+    const TempDir dir;
+    const std::string path = dir.file("f");
+    const auto now = std::chrono::system_clock::now();
+    ASSERT_TRUE(write_file(path, "1"));
+    const auto written = file_info(path)->modified;
+    EXPECT_GT(written, now - 5s); // the steps of the file system and of its clock
+    EXPECT_LT(written, now + 60s);
+
+    std::error_code error;
+    const auto fs_time = std::filesystem::last_write_time(fs_path(path), error);
+    std::filesystem::last_write_time(fs_path(path), fs_time - 1h, error);
+    ASSERT_FALSE(error);
+    const auto older = file_info(path)->modified;
+    EXPECT_GT(older, written - 1h - 3s);
+    EXPECT_LT(older, written - 1h + 3s);
+    EXPECT_EQ(list_files(dir.path().string())->files.front().modified, older);
+    // A copy is written anew.
+    ASSERT_TRUE(copy_file(path, dir.file("copy")));
+    EXPECT_GT(file_info(dir.file("copy"))->modified, older + 30min);
+}
+
+TEST(FileTest, RemoveAll) {
+    const TempDir dir;
+    ASSERT_TRUE(create_directories(dir.file("tree/a/b")));
+    ASSERT_TRUE(write_file(dir.file("tree/a/b/f"), "1"));
+    ASSERT_TRUE(write_file(dir.file("tree/f"), "1"));
+    ASSERT_TRUE(write_file(dir.file("alone"), "1"));
+    EXPECT_TRUE(remove_all(dir.file("tree")));
+    EXPECT_TRUE(remove_all(dir.file("alone")));
+    EXPECT_EQ(dir.count(), 0U);
+    EXPECT_TRUE(remove_all(dir.file("tree"))); // nothing is there
+    for (const std::string_view path : {std::string_view(), std::string_view("a\0b", 3)}) {
+        const Status status = remove_all(path);
+        ASSERT_FALSE(status);
+        EXPECT_EQ(status.error().code(), Errc::invalid_argument);
+    }
+}
+
+TEST(FileTest, RemoveAllDoesNotFollowLinks) {
+    const TempDir dir;
+    ASSERT_TRUE(create_directories(dir.file("kept")));
+    ASSERT_TRUE(write_file(dir.file("kept/f"), "1"));
+    ASSERT_TRUE(create_directories(dir.file("tree")));
+    std::error_code error;
+    std::filesystem::create_directory_symlink(fs_path(dir.file("kept")),
+                                              fs_path(dir.file("tree/link")), error);
+    if (error) {
+        GTEST_SKIP() << "links cannot be created here: " << error.message();
+    }
+    EXPECT_TRUE(remove_all(dir.file("tree")));
+    EXPECT_FALSE(exists(dir.file("tree")));
+    EXPECT_TRUE(exists(dir.file("kept/f")));
 }
 
 TEST(ListDirectoryTest, ListsEntriesInOrder) {

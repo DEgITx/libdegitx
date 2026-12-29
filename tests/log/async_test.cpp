@@ -173,6 +173,67 @@ TEST_F(AsyncTest, FlushEndsUnderConstantLogging) {
     EXPECT_EQ(complete, 20);
 }
 
+// Takes its time with every record, so that whoever delivers holds the lock nearly all the time.
+class SlowSink final : public Sink {
+public:
+    void write(const Record& /*record*/) noexcept override {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(5);
+        while (std::chrono::steady_clock::now() < until) {
+        }
+        ++unflushed;
+    }
+    void flush() noexcept override { unflushed = 0; }
+
+    int unflushed = 0;
+};
+
+// The same where the queue is always full and the delivery lock nearly always taken: neither may
+// keep a flush from ending.
+TEST_F(AsyncTest, FlushEndsUnderOverload) {
+    clear_sinks();
+    add_sink(std::make_shared<SlowSink>());
+    AsyncLogging async = start(256);
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> producers;
+    for (int i = 0; i < 3; ++i) {
+        producers.emplace_back([&] {
+            while (!stop.load(std::memory_order_relaxed)) {
+                DEGITX_LOG_INFO(kAsyncTest, "again");
+            }
+        });
+    }
+    const auto started = std::chrono::steady_clock::now();
+    int complete = 0;
+    for (int i = 0; i < 100; ++i) {
+        complete += flush(std::chrono::seconds(10)) ? 1 : 0;
+    }
+    const auto asynchronous = std::chrono::steady_clock::now() - started;
+    async.stop();
+    for (int i = 0; i < 100; ++i) {
+        complete += flush(std::chrono::seconds(10)) ? 1 : 0;
+    }
+    stop = true;
+    for (std::thread& producer : producers) {
+        producer.join();
+    }
+    EXPECT_EQ(complete, 200);
+    // Three batches of a millisecond or two each, with room for a loaded machine.
+    EXPECT_LT(asynchronous, std::chrono::seconds(20));
+}
+
+// flush() returns only after the sinks have been flushed, though the worker does it.
+TEST_F(AsyncTest, FlushReachesTheSinks) {
+    clear_sinks();
+    const auto slow = std::make_shared<SlowSink>();
+    add_sink(slow);
+    AsyncLogging async = start(1024);
+    for (int i = 0; i < 2000; ++i) {
+        DEGITX_LOG_INFO(kAsyncTest, "one");
+        flush();
+        ASSERT_EQ(slow->unflushed, 0) << i; // nobody writes now
+    }
+}
+
 TEST_F(AsyncTest, StopDeliversEverythingQueued) {
     AsyncLogging async = start(1024);
     sink().block();
@@ -299,7 +360,8 @@ TEST_F(AsyncTest, BuffersComeFromTheMemoryResource) {
             AsyncLogging::start({.queue_capacity = 64, .long_messages = 16, .memory = &memory})
                 .value();
         const int allocations = memory.allocations;
-        EXPECT_GE(memory.bytes, (64 * 256) + (16 * 1024));
+        // A slot of the queue is 256 bytes, on 32-bit targets a little less.
+        EXPECT_GE(memory.bytes, (64 * 192) + (16 * 1024));
         for (int i = 0; i < 100; ++i) {
             DEGITX_LOG_INFO(kAsyncTest, "{}", std::string(500, 'x'));
             flush();
@@ -349,9 +411,7 @@ TEST_F(AsyncTest, WorkerKeepsWakingUnderFastProducers) {
     constexpr int kRecords = 20000;
     const std::uint64_t dropped = dropped_records();
     detail::set_worker_spin_rounds(0); // sleep after every batch: the race window stays open
-    const ScopeExit restore_spin{[] {
-        detail::set_worker_spin_rounds(256);
-    }};
+    const ScopeExit restore_spin{[] { detail::set_worker_spin_rounds(256); }};
     AsyncLogging async = start(1024);
     std::vector<std::thread> threads;
     for (int t = 0; t < kThreads; ++t) {

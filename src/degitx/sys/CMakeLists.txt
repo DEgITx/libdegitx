@@ -8,15 +8,18 @@ degitx_add_component(sys
         file.cpp
         file.hpp
         mapped_file.hpp
+        memory.hpp
         paths.cpp
         paths.hpp
         platform/cpu_platform.hpp
         platform/cpu_x86.cpp
         platform/paths_platform.hpp
+        platform/thread_platform.hpp
         process.hpp
         random.cpp
         random.hpp
         sys.hpp
+        thread.cpp
         thread.hpp
     WINDOWS_SOURCES
         platform/cpu_windows.cpp

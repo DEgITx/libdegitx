@@ -487,6 +487,20 @@ public:
         size_ = count;
     }
 
+    // As resize(count), but new elements are left as they are in memory: for a block about to be
+    // read into. Reading one before it is written is undefined.
+    void resize_for_overwrite(size_type count)
+        requires std::is_trivially_default_constructible_v<T> && std::is_trivially_destructible_v<T>
+    {
+        if (count > capacity_) {
+            reallocate(next_capacity(count - size_));
+        }
+        if (count > size_) {
+            std::uninitialized_default_construct(data_ + size_, data_ + count);
+        }
+        size_ = count;
+    }
+
     void resize(size_type count, const T& value) {
         if (count <= size_) {
             std::destroy(data_ + count, data_ + size_);

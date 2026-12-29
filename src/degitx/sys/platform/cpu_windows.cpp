@@ -1,5 +1,4 @@
 #include <degitx/core/platform.hpp>
-#include <degitx/core/utf16.hpp>
 #include <degitx/sys/cpu.hpp>
 #include <degitx/sys/error.hpp>
 #include <degitx/sys/platform/cpu_platform.hpp>
@@ -12,7 +11,6 @@
 #include <format>
 #include <optional>
 #include <span>
-#include <string>
 #include <vector>
 
 namespace degitx::sys {
@@ -52,25 +50,6 @@ void for_each_record(const std::vector<std::uint64_t>& buffer, Visit visit) {
     }
 }
 
-#if DEGITX_ARCH_ARM64
-std::string processor_name() {
-    DWORD size = 0;
-    const wchar_t* key = L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0";
-    if (::RegGetValueW(HKEY_LOCAL_MACHINE, key, L"ProcessorNameString", RRF_RT_REG_SZ, nullptr,
-                       nullptr, &size) != ERROR_SUCCESS ||
-        size == 0) {
-        return {};
-    }
-    std::u16string name(size / sizeof(char16_t), u'\0');
-    if (::RegGetValueW(HKEY_LOCAL_MACHINE, key, L"ProcessorNameString", RRF_RT_REG_SZ, nullptr,
-                       detail::wide_ptr(name), &size) != ERROR_SUCCESS) {
-        return {};
-    }
-    name.resize(std::u16string_view(name.c_str()).size());
-    return utf16_to_utf8_lossy(name);
-}
-#endif
-
 struct Cache {
     BYTE level;
     PROCESSOR_CACHE_TYPE type;
@@ -86,7 +65,8 @@ void detail::detect_cpu_features(CpuInfo& info) {
     detect_x86_features(info);
 #else
     info.arch = CpuArch::arm64;
-    info.brand = processor_name();
+    info.brand = registry_string("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                                 "ProcessorNameString");
     CpuFeatureSet& f = info.features;
     const auto present = [](DWORD feature) {
         return ::IsProcessorFeaturePresent(feature) != 0;

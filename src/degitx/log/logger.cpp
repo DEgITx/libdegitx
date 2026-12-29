@@ -250,6 +250,7 @@ constexpr std::size_t kMaxLongMessages = std::size_t{1} << 20;
 
 // How often flush() with a deadline looks whether a sink that is being called has returned.
 constexpr std::chrono::milliseconds kLockRetryInterval{1};
+constexpr int kLockTries = 1000; // per look, some tens of microseconds
 
 enum class PushResult : std::uint8_t {
     pushed,
@@ -349,26 +350,27 @@ public:
         if (t_delivering) {
             return false; // the lock is ours further up the stack; sinks are mid-call
         }
-        bool complete = true;
         if (async_active_.load(std::memory_order_acquire) && !t_worker) {
-            complete = wait_for_worker(deadline);
+            switch (wait_for_worker(deadline)) {
+            case Wait::delivered:
+                // The worker has flushed the sinks too. Not taking the lock is what makes this end
+                // under load: a busy worker holds it nearly all the time.
+                return true;
+            case Wait::timed_out:
+                return false;
+            case Wait::stopped:
+                break; // stop() delivers everything while it holds the lock
+            }
         }
         std::unique_lock lock(delivery_, std::defer_lock);
-        if (deadline) {
-            // Not a std::timed_mutex: it is a mutex and a condition variable in MSVC's library, and
-            // every synchronous statement would pay for a wait that only crash handlers need.
-            while (!lock.try_lock()) {
-                if (std::chrono::steady_clock::now() >= *deadline) {
-                    return false;
-                }
-                std::this_thread::sleep_for(kLockRetryInterval);
-            }
-        } else {
+        if (!deadline) {
             lock.lock();
+        } else if (!lock_until(lock, *deadline)) {
+            return false;
         }
         const DeliveringScope delivering;
         finish_batch_locked();
-        return complete;
+        return true;
     }
 
     // --- asynchronous delivery ---------------------------------------------------------------
@@ -393,6 +395,9 @@ public:
         // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks)
         buffers_owner_ = std::make_unique<AsyncBuffers>(
             options, options.memory != nullptr ? options.memory : std::pmr::new_delete_resource());
+        // The length of the queue, and the batch being delivered, by which taken_ lags behind.
+        flush_reach_.store(batch_limit(*buffers_owner_) + buffers_owner_->queue.capacity(),
+                           std::memory_order_relaxed);
         buffers_.store(buffers_owner_.get(), std::memory_order_release);
         stop_requested_.store(false, std::memory_order_relaxed);
         worker_sleeping_.store(false, std::memory_order_relaxed);
@@ -426,8 +431,9 @@ public:
             while (in_flight_.load(std::memory_order_seq_cst) != 0) {
                 std::this_thread::yield();
             }
-            static_cast<void>(drain_locked(std::numeric_limits<std::size_t>::max()));
+            const Drained drained = drain_locked(std::numeric_limits<std::size_t>::max());
             finish_batch_locked();
+            publish_locked(drained);
         }
         stop_requested_.store(true, std::memory_order_release);
         wake_worker_now();
@@ -440,6 +446,39 @@ public:
 private:
     friend class degitx::detail::Immortal<Logger>;
     Logger() = default;
+
+    // Why wait_for_worker() returned.
+    enum class Wait : std::uint8_t {
+        delivered,
+        stopped,
+        timed_out
+    };
+
+    // What drain_locked() took from the queue.
+    struct Drained {
+        std::size_t taken = 0;
+        std::uint64_t ticket = 0; // the latest flush token among it; 0: none
+    };
+
+    // Not a std::timed_mutex: it is a mutex and a condition variable in MSVC's library, and every
+    // synchronous statement would pay for a wait that only a flush with a deadline needs.
+    [[nodiscard]] static bool lock_until(std::unique_lock<std::mutex>& lock,
+                                         std::chrono::steady_clock::time_point deadline) noexcept {
+        while (true) {
+            // Many looks in a row: while other threads log all the time, the lock is free only for
+            // moments between their statements.
+            for (int i = 0; i < kLockTries; ++i) {
+                if (lock.try_lock()) {
+                    return true;
+                }
+                cpu_relax();
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(kLockRetryInterval); // a sink is busy, or stuck
+        }
+    }
 
     // Pushes a record or a flush token, unless asynchronous delivery is (being) stopped.
     template <class Entry>
@@ -521,32 +560,38 @@ private:
         return false;
     }
 
+    // The most entries a batch takes: bounded, so sinks are flushed and the lock is released under
+    // sustained load.
+    [[nodiscard]] static std::size_t batch_limit(const AsyncBuffers& buffers) noexcept {
+        return std::max<std::size_t>(buffers.queue.capacity(), 256);
+    }
+
     // Delivers up to one queue's worth of entries; returns how many were taken.
     std::size_t drain_batch() noexcept {
-        std::size_t taken = 0;
+        Drained drained;
         {
             const std::lock_guard lock(delivery_);
             const DeliveringScope delivering;
             const AsyncBuffers* const buffers = buffers_.load(std::memory_order_acquire);
-            // Bounded, so sinks are flushed and the lock is released under sustained load.
-            taken = drain_locked(
-                buffers == nullptr ? 0 : std::max<std::size_t>(buffers->queue.capacity(), 256));
-            if (taken != 0) {
+            drained = drain_locked(buffers == nullptr ? 0 : batch_limit(*buffers));
+            if (drained.taken != 0) {
                 finish_batch_locked();
+                publish_locked(drained);
             }
         }
-        if (taken != 0) {
+        if (drained.taken != 0) {
             notify_flush_waiters(); // tokens may have passed, or room for one appeared
         }
-        return taken;
+        return drained.taken;
     }
 
-    std::size_t drain_locked(std::size_t limit) noexcept {
+    Drained drain_locked(std::size_t limit) noexcept {
         AsyncBuffers* const buffers = buffers_.load(std::memory_order_acquire);
         if (buffers == nullptr) {
-            return 0;
+            return {};
         }
         std::size_t taken = 0;
+        std::uint64_t ticket = 0;
         while (taken < limit) {
             const std::optional<QueuedRecord> entry = buffers->queue.try_pop();
             if (!entry) {
@@ -556,14 +601,21 @@ private:
             if (entry->is_flush_token()) {
                 // Tokens of concurrent flushes may pass in any order; each waits for its own
                 // number or a later one, which also covers everything before its own token.
-                if (entry->ticket() > completed_ticket_.load(std::memory_order_relaxed)) {
-                    completed_ticket_.store(entry->ticket(), std::memory_order_seq_cst);
-                }
+                ticket = std::max(ticket, entry->ticket());
             } else {
                 deliver_locked(entry->record());
             }
         }
-        return taken;
+        return {.taken = taken, .ticket = ticket};
+    }
+
+    // Tells the waiters of flush() how far delivery got. After finish_batch_locked(): what is
+    // published here has also been flushed by the sinks.
+    void publish_locked(const Drained& drained) noexcept {
+        if (drained.ticket > completed_ticket_.load(std::memory_order_relaxed)) {
+            completed_ticket_.store(drained.ticket, std::memory_order_seq_cst);
+        }
+        taken_.fetch_add(drained.taken, std::memory_order_seq_cst);
     }
 
     void deliver_locked(const Record& record) noexcept {
@@ -597,40 +649,52 @@ private:
         }
     }
 
-    // Puts a flush token behind everything queued so far and waits until the worker reaches
-    // it. Records whose statements returned before this call were pushed before the token, so
-    // the queue's FIFO order delivers them first. A full queue is retried whenever the worker
-    // frees room.
-    [[nodiscard]] bool
+    // Puts a flush token behind everything queued so far and waits until the worker reaches it.
+    // Records whose statements returned before this call were pushed before the token, so the
+    // queue's FIFO order delivers them first.
+    //
+    // While the queue is full the token does not fit, and with producers that refill it at once it
+    // may never do. But whatever was logged before that is within a queue's length: it is enough to
+    // wait until the worker has taken that many entries more.
+    [[nodiscard]] Wait
     wait_for_worker(std::optional<std::chrono::steady_clock::time_point> deadline) noexcept {
         const std::uint64_t ticket = next_ticket_.fetch_add(1, std::memory_order_relaxed) + 1;
         flush_waiters_.fetch_add(1, std::memory_order_seq_cst);
-        const ScopeExit unregister{[this] {
-            flush_waiters_.fetch_sub(1, std::memory_order_relaxed);
-        }};
+        const ScopeExit unregister{
+            [this] { flush_waiters_.fetch_sub(1, std::memory_order_relaxed); }};
         bool pushed = false;
+        std::optional<std::uint64_t> enough;
+        const auto delivered = [&] {
+            return (pushed && completed_ticket_.load(std::memory_order_seq_cst) >= ticket) ||
+                   (enough && taken_.load(std::memory_order_seq_cst) >= *enough);
+        };
         std::unique_lock lock(flush_mutex_);
         while (true) {
             if (!async_active_.load(std::memory_order_seq_cst)) {
-                return true; // stop() delivered everything
+                return Wait::stopped;
             }
-            if (pushed && completed_ticket_.load(std::memory_order_seq_cst) >= ticket) {
-                return true;
+            if (delivered()) {
+                return Wait::delivered;
             }
             if (!pushed) {
                 const PushResult result = push(QueuedRecord::FlushToken{ticket});
                 if (result == PushResult::inactive) {
-                    return true;
+                    return Wait::stopped;
                 }
                 if (result == PushResult::pushed) {
                     pushed = true;
                     continue; // the worker may be done already
                 }
+                if (!enough) {
+                    // Not from the queue itself: stop() may be freeing it by now.
+                    enough = taken_.load(std::memory_order_seq_cst) +
+                             flush_reach_.load(std::memory_order_relaxed);
+                }
             }
             if (!deadline) {
                 flush_cv_.wait(lock);
             } else if (flush_cv_.wait_until(lock, *deadline) == std::cv_status::timeout) {
-                return pushed && completed_ticket_.load(std::memory_order_seq_cst) >= ticket;
+                return delivered() ? Wait::delivered : Wait::timed_out;
             }
         }
     }
@@ -682,6 +746,8 @@ private:
     std::atomic<std::uint32_t> flush_waiters_{0};
     std::atomic<std::uint64_t> next_ticket_{0};
     std::atomic<std::uint64_t> completed_ticket_{0};
+    std::atomic<std::uint64_t> taken_{0};       // entries delivered, tokens included
+    std::atomic<std::uint64_t> flush_reach_{0}; // see wait_for_worker()
 };
 
 DEGITX_DISABLE_PADDING_WARNING_END

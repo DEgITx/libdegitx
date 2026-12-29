@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -57,6 +58,21 @@ FileType type_of(unsigned mode) noexcept { // st_mode is not always a mode_t (32
     }
 }
 
+FileInfo info_of(const struct stat& info) noexcept {
+#if DEGITX_OS_APPLE
+    const timespec& written = info.st_mtimespec;
+#else
+    const timespec& written = info.st_mtim;
+#endif
+    const FileType type = type_of(info.st_mode);
+    return FileInfo{
+        .type = type,
+        .size = type == FileType::file ? static_cast<std::uint64_t>(info.st_size) : 0,
+        .modified = std::chrono::system_clock::time_point(
+            std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                std::chrono::seconds(written.tv_sec) + std::chrono::nanoseconds(written.tv_nsec)))};
+}
+
 struct CloseDirectory {
     void operator()(DIR* directory) const noexcept { ::closedir(directory); }
 };
@@ -80,7 +96,8 @@ std::optional<FileType> type_of(const dirent& entry) noexcept {
 } // namespace
 
 Result<File> File::open(std::string_view path, OpenMode mode) {
-    DEGITX_TRY_ASSIGN(const std::string c_path, detail::to_c_path(path));
+    detail::CText c_path;
+    DEGITX_TRY(c_path.assign(path));
     int flags = O_CLOEXEC;
     switch (mode) {
     case OpenMode::read:
@@ -99,7 +116,7 @@ Result<File> File::open(std::string_view path, OpenMode mode) {
         flags |= O_RDWR | O_CREAT;
         break;
     }
-    const int fd = detail::open_fd(c_path, flags, 0666);
+    const int fd = detail::open_fd(c_path.c_str(), flags, 0666);
     if (fd < 0) {
         return last_os_error().with_context("opening '{}'", path);
     }
@@ -217,8 +234,10 @@ void File::close_quietly() noexcept {
 }
 
 Status rename_file(std::string_view from, std::string_view to) {
-    DEGITX_TRY_ASSIGN(const std::string c_from, detail::to_c_path(from));
-    DEGITX_TRY_ASSIGN(const std::string c_to, detail::to_c_path(to));
+    detail::CText c_from;
+    DEGITX_TRY(c_from.assign(from));
+    detail::CText c_to;
+    DEGITX_TRY(c_to.assign(to));
     if (::rename(c_from.c_str(), c_to.c_str()) != 0) {
         return last_os_error().with_context("renaming '{}' to '{}'", from, to);
     }
@@ -226,7 +245,8 @@ Status rename_file(std::string_view from, std::string_view to) {
 }
 
 Status remove_file(std::string_view path) {
-    DEGITX_TRY_ASSIGN(const std::string c_path, detail::to_c_path(path));
+    detail::CText c_path;
+    DEGITX_TRY(c_path.assign(path));
     if (::unlink(c_path.c_str()) != 0) {
         return last_os_error().with_context("removing '{}'", path);
     }
@@ -234,18 +254,27 @@ Status remove_file(std::string_view path) {
 }
 
 Result<FileInfo> file_info(std::string_view path) {
-    DEGITX_TRY_ASSIGN(const std::string c_path, detail::to_c_path(path));
+    detail::CText c_path;
+    DEGITX_TRY(c_path.assign(path));
     struct stat info{};
     if (::stat(c_path.c_str(), &info) != 0) {
         return last_os_error().with_context("reading the attributes of '{}'", path);
     }
-    const FileType type = type_of(info.st_mode);
-    return FileInfo{.type = type,
-                    .size = type == FileType::file ? static_cast<std::uint64_t>(info.st_size) : 0};
+    return info_of(info);
+}
+
+std::optional<FileInfo> try_file_info(std::string_view path) {
+    detail::CText c_path;
+    struct stat info{};
+    if (!c_path.assign(path) || ::stat(c_path.c_str(), &info) != 0) {
+        return std::nullopt;
+    }
+    return info_of(info);
 }
 
 Result<std::vector<DirectoryEntry>> list_directory(std::string_view path) {
-    DEGITX_TRY_ASSIGN(const std::string c_path, detail::to_c_path(path));
+    detail::CText c_path;
+    DEGITX_TRY(c_path.assign(path));
     const std::unique_ptr<DIR, CloseDirectory> directory(::opendir(c_path.c_str()));
     if (directory == nullptr) {
         return last_os_error().with_context("listing directory '{}'", path);
@@ -287,8 +316,10 @@ Result<std::vector<DirectoryEntry>> list_directory(std::string_view path) {
 }
 
 Result<File> detail::create_like(std::string_view path, std::string_view like, FileAccess access) {
-    DEGITX_TRY_ASSIGN(const std::string c_path, to_c_path(path));
-    DEGITX_TRY_ASSIGN(const std::string c_like, to_c_path(like));
+    CText c_path;
+    DEGITX_TRY(c_path.assign(path));
+    CText c_like;
+    DEGITX_TRY(c_like.assign(like));
     mode_t mode = access == FileAccess::owner_only ? 0600 : 0666;
     bool exact = false; // `mode` is what the file must end up with, whatever the umask
     if (access == FileAccess::standard) {
@@ -303,7 +334,7 @@ Result<File> detail::create_like(std::string_view path, std::string_view like, F
     }
     // Opened with `mode` at once: a descriptor another process got while the file was still open
     // to it would go on reading after a later fchmod.
-    const int fd = open_fd(c_path, O_CLOEXEC | O_WRONLY | O_CREAT | O_EXCL, mode);
+    const int fd = open_fd(c_path.c_str(), O_CLOEXEC | O_WRONLY | O_CREAT | O_EXCL, mode);
     if (fd < 0) {
         return last_os_error().with_context("opening '{}'", path);
     }
@@ -324,8 +355,9 @@ Status detail::sync_parent_directory(std::string_view path) {
     } else if (slash != std::string_view::npos) {
         directory = path.substr(0, slash);
     }
-    DEGITX_TRY_ASSIGN(const std::string c_directory, to_c_path(directory));
-    const int fd = open_fd(c_directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    CText c_directory;
+    DEGITX_TRY(c_directory.assign(directory));
+    const int fd = open_fd(c_directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) {
         return last_os_error().with_context("opening directory '{}'", directory);
     }
@@ -339,8 +371,9 @@ Status detail::sync_parent_directory(std::string_view path) {
 }
 
 Result<MappedFile> MappedFile::open(std::string_view path) {
-    DEGITX_TRY_ASSIGN(const std::string c_path, detail::to_c_path(path));
-    const int fd = detail::open_fd(c_path, O_RDONLY | O_CLOEXEC);
+    detail::CText c_path;
+    DEGITX_TRY(c_path.assign(path));
+    const int fd = detail::open_fd(c_path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         return last_os_error().with_context("opening '{}'", path);
     }

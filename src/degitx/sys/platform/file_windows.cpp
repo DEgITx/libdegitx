@@ -5,9 +5,12 @@
 #include <degitx/sys/platform/windows.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
+#include <ratio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,14 +45,63 @@ constexpr std::uint64_t join_size(DWORD high, DWORD low) noexcept {
     return (std::uint64_t{high} << 32U) | low;
 }
 
-FileInfo info_of(DWORD attributes, std::uint64_t size) noexcept {
+FileType type_of(DWORD attributes) noexcept {
     if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        return FileInfo{.type = FileType::directory};
+        return FileType::directory;
     }
-    if ((attributes & FILE_ATTRIBUTE_DEVICE) != 0) {
-        return FileInfo{.type = FileType::other};
+    return (attributes & FILE_ATTRIBUTE_DEVICE) != 0 ? FileType::other : FileType::file;
+}
+
+// FILETIME counts 100 ns from 1601.
+std::chrono::system_clock::time_point to_time(FILETIME time) noexcept {
+    using Ticks = std::chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
+    constexpr std::int64_t kTicksTo1970 = 116'444'736'000'000'000;
+    const std::uint64_t ticks = join_size(time.dwHighDateTime, time.dwLowDateTime);
+    if (ticks == 0) {
+        return {}; // the file system does not keep it
     }
-    return FileInfo{.type = FileType::file, .size = size};
+    return std::chrono::system_clock::time_point(
+        std::chrono::duration_cast<std::chrono::system_clock::duration>(
+            Ticks(static_cast<std::int64_t>(ticks) - kTicksTo1970)));
+}
+
+// WIN32_FILE_ATTRIBUTE_DATA and BY_HANDLE_FILE_INFORMATION name these fields alike.
+template <class Attributes>
+FileInfo info_of(const Attributes& found) noexcept {
+    const FileType type = type_of(found.dwFileAttributes);
+    return FileInfo{
+        .type = type,
+        .size = type == FileType::file ? join_size(found.nFileSizeHigh, found.nFileSizeLow) : 0,
+        .modified = to_time(found.ftLastWriteTime)};
+}
+
+// What `path` leads to; on failure GetLastError() tells why.
+bool query(const wchar_t* path, FileInfo& info) noexcept {
+    WIN32_FILE_ATTRIBUTE_DATA found{};
+    if (::GetFileAttributesExW(path, GetFileExInfoStandard, &found) == 0) {
+        return false;
+    }
+    if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+        info = info_of(found);
+        return true;
+    }
+    // Those are a link's own attributes; opening it follows it. FILE_FLAG_BACKUP_SEMANTICS lets a
+    // directory be opened.
+    HANDLE target = ::CreateFileW(path, FILE_READ_ATTRIBUTES, kShareAll, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (target == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION opened{};
+    const BOOL known = ::GetFileInformationByHandle(target, &opened);
+    const DWORD error = ::GetLastError();
+    ::CloseHandle(target);
+    ::SetLastError(error);
+    if (known == 0) {
+        return false;
+    }
+    info = info_of(opened);
+    return true;
 }
 
 // Reparse points are links only under these two tags: others mark files that are ordinary to
@@ -82,7 +134,8 @@ private:
 } // namespace
 
 Result<File> File::open(std::string_view path, OpenMode mode) {
-    DEGITX_TRY_ASSIGN(const std::u16string wide, detail::to_wide(path));
+    detail::WideText wide;
+    DEGITX_TRY(wide.assign(path));
     DWORD access = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
     DWORD disposition = OPEN_EXISTING;
     switch (mode) {
@@ -108,7 +161,7 @@ Result<File> File::open(std::string_view path, OpenMode mode) {
         break;
     }
     // Null security attributes: the handle is not inherited by child processes.
-    HANDLE handle = ::CreateFileW(detail::wide_ptr(wide), access, kShareAll, nullptr, disposition,
+    HANDLE handle = ::CreateFileW(wide.c_str(), access, kShareAll, nullptr, disposition,
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return last_os_error().with_context("opening '{}'", path);
@@ -228,9 +281,11 @@ void File::close_quietly() noexcept {
 }
 
 Status rename_file(std::string_view from, std::string_view to) {
-    DEGITX_TRY_ASSIGN(const std::u16string wide_from, detail::to_wide(from));
-    DEGITX_TRY_ASSIGN(const std::u16string wide_to, detail::to_wide(to));
-    if (::MoveFileExW(detail::wide_ptr(wide_from), detail::wide_ptr(wide_to),
+    detail::WideText wide_from;
+    DEGITX_TRY(wide_from.assign(from));
+    detail::WideText wide_to;
+    DEGITX_TRY(wide_to.assign(to));
+    if (::MoveFileExW(wide_from.c_str(), wide_to.c_str(),
                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
         return last_os_error().with_context("renaming '{}' to '{}'", from, to);
     }
@@ -238,33 +293,31 @@ Status rename_file(std::string_view from, std::string_view to) {
 }
 
 Status remove_file(std::string_view path) {
-    DEGITX_TRY_ASSIGN(const std::u16string wide, detail::to_wide(path));
-    if (::DeleteFileW(detail::wide_ptr(wide)) == 0) {
+    detail::WideText wide;
+    DEGITX_TRY(wide.assign(path));
+    if (::DeleteFileW(wide.c_str()) == 0) {
         return last_os_error().with_context("removing '{}'", path);
     }
     return {};
 }
 
 Result<FileInfo> file_info(std::string_view path) {
-    DEGITX_TRY_ASSIGN(const std::u16string wide, detail::to_wide(path));
-    WIN32_FILE_ATTRIBUTE_DATA found{};
-    if (::GetFileAttributesExW(detail::wide_ptr(wide), GetFileExInfoStandard, &found) == 0) {
+    detail::WideText wide;
+    DEGITX_TRY(wide.assign(path));
+    FileInfo info;
+    if (!query(wide.c_str(), info)) {
         return last_os_error().with_context("reading the attributes of '{}'", path);
     }
-    if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
-        return info_of(found.dwFileAttributes, join_size(found.nFileSizeHigh, found.nFileSizeLow));
+    return info;
+}
+
+std::optional<FileInfo> try_file_info(std::string_view path) {
+    detail::WideText wide;
+    FileInfo info;
+    if (!wide.assign(path) || !query(wide.c_str(), info)) {
+        return std::nullopt;
     }
-    // Those are a link's own attributes; opening it follows it. FILE_FLAG_BACKUP_SEMANTICS lets a
-    // directory be opened.
-    const detail::UniqueHandle target(::CreateFileW(detail::wide_ptr(wide), FILE_READ_ATTRIBUTES,
-                                                    kShareAll, nullptr, OPEN_EXISTING,
-                                                    FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (target.get() == INVALID_HANDLE_VALUE ||
-        ::GetFileInformationByHandle(target.get(), &info) == 0) {
-        return last_os_error().with_context("reading the attributes of '{}'", path);
-    }
-    return info_of(info.dwFileAttributes, join_size(info.nFileSizeHigh, info.nFileSizeLow));
+    return info;
 }
 
 Result<std::vector<DirectoryEntry>> list_directory(std::string_view path) {
@@ -294,8 +347,7 @@ Result<std::vector<DirectoryEntry>> list_directory(std::string_view path) {
         if (name == "." || name == "..") {
             continue;
         }
-        const FileType type =
-            is_link(entry) ? FileType::symlink : info_of(entry.dwFileAttributes, 0).type;
+        const FileType type = is_link(entry) ? FileType::symlink : type_of(entry.dwFileAttributes);
         entries.push_back(DirectoryEntry{.name = std::move(name), .type = type});
     } while (::FindNextFileW(search.get(), &entry) != 0);
     if (::GetLastError() != ERROR_NO_MORE_FILES) {
@@ -315,10 +367,10 @@ Status detail::sync_parent_directory(std::string_view /*path*/) {
 }
 
 Result<MappedFile> MappedFile::open(std::string_view path) {
-    DEGITX_TRY_ASSIGN(const std::u16string wide, detail::to_wide(path));
-    const detail::UniqueHandle file(::CreateFileW(detail::wide_ptr(wide), GENERIC_READ, kShareAll,
-                                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
-                                                  nullptr));
+    detail::WideText wide;
+    DEGITX_TRY(wide.assign(path));
+    const detail::UniqueHandle file(::CreateFileW(wide.c_str(), GENERIC_READ, kShareAll, nullptr,
+                                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (file.get() == INVALID_HANDLE_VALUE) {
         return last_os_error().with_context("opening '{}'", path);
     }
