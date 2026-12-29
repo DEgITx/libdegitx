@@ -54,7 +54,7 @@ namespace degitx {
 // MSVC counts the growth path of emplace_back() against the caller and stops inlining it into
 // larger loops: the element then goes through memory into a call, 1 ns for each. GCC and Clang do
 // inline it. Not with ASan, where MSVC cannot inline forced-inline functions into coroutines
-// (C4714).
+// (C4714). push_back() needs it as well: with link-time code generation it became the call instead.
 #if DEGITX_COMPILER_MSVC && !DEGITX_ASAN_ENABLED
 #define DEGITX_DETAIL_ARRAY_INLINE DEGITX_FORCEINLINE
 #else
@@ -349,8 +349,8 @@ public:
         return *element;
     }
 
-    void push_back(const T& value) { emplace_back(value); }
-    void push_back(T&& value) { emplace_back(std::move(value)); }
+    DEGITX_DETAIL_ARRAY_INLINE void push_back(const T& value) { emplace_back(value); }
+    DEGITX_DETAIL_ARRAY_INLINE void push_back(T&& value) { emplace_back(std::move(value)); }
 
     // Adds copies of `values` at the end, with at most one reallocation.
     void append(std::span<const T> values) {

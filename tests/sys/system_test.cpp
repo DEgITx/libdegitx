@@ -129,7 +129,7 @@ TEST(MemoryTest, MachineAndProcess) {
         static const void* volatile looked_at = nullptr;
         looked_at = touched.data();
         EXPECT_GT(process_memory().resident, before.resident + (kSize / 2));
-        looked_at = nullptr;
+        EXPECT_EQ(looked_at, touched.data()); // a variable only written to is a warning
     }
     EXPECT_GT(process_memory().peak_resident, before.resident + (kSize / 2));
 }

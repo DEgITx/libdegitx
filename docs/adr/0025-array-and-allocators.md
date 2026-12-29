@@ -103,6 +103,9 @@ decides whether to inline `emplace_back`. In a loop with some work of its own (a
 callback pushes what it finds) it stopped doing so: the element went through memory into a call, 1 ns
 for each. `emplace_back` is therefore forced inline under MSVC, except with ASan (C4714 in
 coroutines). dx, 10 400 entities found in a tree: 170 to 162 µs, of which the walk itself is 160.
+So is `push_back`: with link-time code generation MSVC put `emplace_back` into it and then called
+`push_back`, at the same 1 ns. dx again, 14 200 entities out of 65 536: 228 to 218 µs, for 0.2% of the
+program's size.
 Making the growth path smaller instead cost more elsewhere: filling an array that is a member of an
 object went from 0.40 to 0.58 ns per element, under MSVC when both paths ended in the same code, with
 GCC and Clang when the growth was a single function that gets `this`.
