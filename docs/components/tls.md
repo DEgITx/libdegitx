@@ -3,7 +3,8 @@
 TLS 1.2 and 1.3 clients and servers over any `net::Stream` (usually a `TcpSocket`), verified
 against the operating system's root certificates. The component is optional: it is built with
 OpenSSL 3 (`DEGITX_WITH_OPENSSL=ON`, vcpkg feature `tls`), and `<degitx/config.hpp>` defines
-`DEGITX_HAS_TLS`.
+`DEGITX_HAS_TLS`. A project that embeds libdegitx may define the targets `OpenSSL::SSL` and
+`OpenSSL::Crypto` itself; `find_package(OpenSSL 3.0)` is called when it has not.
 Design decisions: [ADR 0010](../adr/0010-tls.md). Transport: [net](net.md).
 
 | Header | Contents |

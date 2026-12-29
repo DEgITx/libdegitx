@@ -57,6 +57,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
   object. What does not fit is cut at a UTF-8 boundary, and `truncated()` says so.
 - `core`: `InplaceFunction` and `FunctionRef` take references to types that are only declared so far
   (`InplaceFunction<void(Owner&)>` as a member of a class that `Owner` contains).
+- `tls`: a parent project may bring its own OpenSSL as the targets `OpenSSL::SSL` and
+  `OpenSSL::Crypto`; `find_package(OpenSSL)` is called only when they are missing.
 - `log`: lines have local time and colored categories.
   - Breaking: `LineFormat::time` is a `TimeFormat` (`none`, `local`, `local_offset`, `utc`), not a
     `bool`. Migration: `false` is `TimeFormat::none`, `true` is `TimeFormat::utc` for the lines as

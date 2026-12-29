@@ -3,7 +3,10 @@ if(NOT DEGITX_WITH_OPENSSL)
     return()
 endif()
 
-find_package(OpenSSL 3.0 REQUIRED)
+# A parent project may bring its own OpenSSL as the targets OpenSSL::SSL and OpenSSL::Crypto.
+if(NOT TARGET OpenSSL::SSL)
+    find_package(OpenSSL 3.0 REQUIRED)
+endif()
 
 degitx_add_component(tls
     SOURCES

@@ -23,6 +23,7 @@
 #include <sys/system_properties.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -73,11 +74,11 @@ std::uint64_t kib_after(std::string_view text, std::string_view key) noexcept {
     if (at == std::string_view::npos) {
         return 0;
     }
-    const std::string_view line = text.substr(at + key.size());
-    const std::size_t digit = line.find_first_not_of(" \t");
+    text.remove_prefix(at + key.size());
+    const std::size_t digit = text.find_first_not_of(" \t");
     std::uint64_t value = 0;
     if (digit != std::string_view::npos) {
-        std::from_chars(line.data() + digit, line.data() + line.size(), value);
+        std::from_chars(text.data() + digit, text.data() + text.size(), value);
     }
     return value * 1024;
 }
@@ -177,7 +178,7 @@ void detail::set_os_thread_name(std::string_view name) noexcept {
     // The kernel keeps 16 bytes including the terminator.
     std::array<char, 16> kept{};
     const std::string_view truncated = utf8_truncate(name, kept.size() - 1);
-    truncated.copy(kept.data(), truncated.size());
+    std::ranges::copy(truncated, kept.begin());
     ::pthread_setname_np(::pthread_self(), kept.data());
 }
 

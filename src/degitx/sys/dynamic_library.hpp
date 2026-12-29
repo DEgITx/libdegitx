@@ -61,6 +61,7 @@ public:
 
     // Whether `address` lies in this library: in its code, its variables or its string literals.
     // Finds what still points into a library before it is unloaded.
+    // What a library only passes on from another one (all of Apple's libSystem) is not in it.
     [[nodiscard]] DEGITX_API bool contains(const void* address) const noexcept;
 
     // Whether the library `name` (as in open) is in the process now, whoever loaded it. Closing the

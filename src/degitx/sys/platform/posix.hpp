@@ -32,6 +32,7 @@ namespace degitx::sys::detail {
 //   DEGITX_TRY(c_path.assign(path));
 class CText {
 public:
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): the rest is not worth clearing
     CText() noexcept { buffer_[0] = '\0'; }
     CText(const CText&) = delete;
     CText& operator=(const CText&) = delete;

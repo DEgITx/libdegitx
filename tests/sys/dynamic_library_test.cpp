@@ -64,9 +64,17 @@ TEST(DynamicLibraryTest, MissingLibraries) {
 int own_variable = 0; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 TEST(DynamicLibraryTest, TellsItsAddresses) {
-    Result<DynamicLibrary> library = DynamicLibrary::open(kLibrary);
+#if DEGITX_OS_APPLE
+    // libSystem only passes on what other libraries have: strlen is not in it.
+    constexpr std::string_view kOwner = "/usr/lib/libz.1.dylib";
+    constexpr std::string_view kOwned = "zlibVersion";
+#else
+    constexpr std::string_view kOwner = kLibrary;
+    constexpr std::string_view kOwned = kFunction;
+#endif
+    Result<DynamicLibrary> library = DynamicLibrary::open(kOwner);
     ASSERT_TRUE(library) << library.error().message();
-    EXPECT_TRUE(library->contains(library->symbol(kFunction).value()));
+    EXPECT_TRUE(library->contains(library->symbol(kOwned).value()));
     EXPECT_FALSE(library->contains(&own_variable));
     const int local = 0;
     EXPECT_FALSE(library->contains(&local));

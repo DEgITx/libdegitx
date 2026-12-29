@@ -125,7 +125,11 @@ TEST(MemoryTest, MachineAndProcess) {
     constexpr std::size_t kSize = std::size_t{64} << 20U;
     {
         const std::vector<std::byte> touched(kSize, std::byte{1});
-        EXPECT_GT(process_memory().resident, before.resident + (kSize / 2)) << touched.size();
+        // Somebody has to be able to look, or Clang leaves the whole allocation out.
+        static const void* volatile looked_at = nullptr;
+        looked_at = touched.data();
+        EXPECT_GT(process_memory().resident, before.resident + (kSize / 2));
+        looked_at = nullptr;
     }
     EXPECT_GT(process_memory().peak_resident, before.resident + (kSize / 2));
 }
