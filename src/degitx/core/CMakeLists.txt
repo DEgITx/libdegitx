@@ -6,6 +6,7 @@ degitx_add_component(core
         ascii.hpp
         assert.cpp
         assert.hpp
+        backoff.hpp
         bit_set.hpp
         block_pool.cpp
         block_pool.hpp

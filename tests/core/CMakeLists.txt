@@ -4,6 +4,7 @@ degitx_add_test(core
         array_test.cpp
         ascii_test.cpp
         assert_test.cpp
+        backoff_test.cpp
         bit_set_test.cpp
         block_pool_test.cpp
         byte_io_test.cpp

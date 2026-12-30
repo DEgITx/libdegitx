@@ -613,6 +613,7 @@ Source: L = librats, ii, dx, "new" = written from scratch. Reference code is alw
 | `type_id.hpp` | `TypeId`, `type_name<T>()`, `type_id<T>()` (stage 14) | dx `reflect/type_id` |
 | `lru_cache.hpp`, `expiring_map.hpp` | `LruCache<K, V>`, `ExpiringMap<K, V, Time>` (stage 14) | new |
 | `ewma.hpp`, `windowed_filter.hpp`, `rate_meter.hpp` | `Ewma`, `WindowedFilter`, `WindowedMax`, `WindowedMin`, `RateMeter` (stage 14) | L `bbr`, `file_transfer`, new |
+| `backoff.hpp` | `Backoff`, `BackoffOptions` | dx dashboard `data_hub`, new |
 
 **sys** (`degitx::sys`): `last_os_error`, `File`/`OpenMode`, `read_file`, `write_file`,
 `write_file_atomic`, `rename_file`, `remove_file`, `create_directories` (new); `MappedFile`,

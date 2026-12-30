@@ -55,6 +55,8 @@ Versions are `0.x` until the API settles; consumers pin commits.
     slot and gave access to a destroyed object. Such a number gives the null key now.
 - `core`: `FixedString<N>` (`fixed_string.hpp`, ADR 0030): text of at most N characters inside the
   object. What does not fit is cut at a UTF-8 boundary, and `truncated()` says so.
+- `core`: `Backoff` (`backoff.hpp`): growing pauses between attempts, up to a limit, with optional
+  jitter.
 - `core`: `InplaceFunction` and `FunctionRef` take references to types that are only declared so far
   (`InplaceFunction<void(Owner&)>` as a member of a class that `Owner` contains).
 - `tls`: a parent project may bring its own OpenSSL as the targets `OpenSSL::SSL` and
